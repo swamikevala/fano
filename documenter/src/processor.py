@@ -1,10 +1,11 @@
 """Processor — incorporates insights and addresses annotations.
 
-All multi-step operations run inside transactions for atomicity.
+Insight preparation precedes a short transaction for the resulting writes.
 """
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,13 @@ if TYPE_CHECKING:
 logger = get_logger("documenter", "processor")
 
 
+@dataclass(frozen=True)
+class _Draft:
+    text: str
+    prerequisites: list[str]
+    concepts: list[str]
+
+
 class Processor:
     """Processes work items: incorporates insights, addresses annotations."""
 
@@ -51,24 +59,40 @@ class Processor:
         return self._config.get("documenter.max_annotation_attempts",
                self._config.get("documenter.max_comment_attempts", 3))
 
-    async def incorporate_insight(self, insight: Insight, project: Project) -> None:
-        """Incorporate an attested insight within a transaction.
-        CRITICAL: separates transient_failure_count from dispute_count.
-        """
-        async with self._store.transaction():
-            try:
-                await self._do_incorporate(insight, project)
-            except LLMError as exc:
-                if exc.is_transient:
-                    await self._store.update_insight(
-                        insight.id,
-                        transient_failure_count=insight.transient_failure_count + 1,
-                        status=InsightStatus.TRANSIENT_FAILURE,
-                    )
-                    return
-                raise
+    async def _eligible_snapshot(self, insight: Insight, project: Project) -> Insight | None:
+        current = await self._store.get_insight(insight.id)
+        if (current is None or current.project_id != project.id
+                or current.status != InsightStatus.ATTESTED
+                or current.incorporated_at is not None
+                or current.incorporated_in_section is not None
+                or current != insight):
+            return None
+        return current
 
-    async def _do_incorporate(self, insight: Insight, project: Project) -> None:
+    async def incorporate_insight(self, insight: Insight, project: Project) -> None:
+        """Prepare without write ownership, then apply only to the same snapshot."""
+        snapshot = await self._eligible_snapshot(insight, project)
+        if snapshot is None:
+            return
+        try:
+            outcome = await self._prepare_incorporation(snapshot, project)
+        except LLMError as exc:
+            if not exc.is_transient:
+                raise
+            outcome = {
+                "transient_failure_count": snapshot.transient_failure_count + 1,
+                "status": InsightStatus.TRANSIENT_FAILURE,
+            }
+
+        async with self._store.transaction():
+            if await self._eligible_snapshot(snapshot, project) is None:
+                return
+            if isinstance(outcome, _Draft):
+                await self._save_draft(snapshot, project, outcome)
+            else:
+                await self._store.update_insight(snapshot.id, **outcome)
+
+    async def _prepare_incorporation(self, insight: Insight, project: Project) -> _Draft | dict[str, object]:
         context = await self._ctx.build_for_insight(insight, project)
         sections = await self._store.list_sections(project.id)
         sec_text = "\n".join(f"### {s.title}\n{s.content}" for s in sections) or "(none)"
@@ -79,11 +103,25 @@ class Processor:
         )
         data = _parse_json(dedup_resp.text)
         if data.get("is_duplicate", False):
-            await self._store.update_insight(insight.id, status=InsightStatus.INCORPORATED)
-            return
+            return {"status": InsightStatus.INCORPORATED}
 
-        # 2. PREREQUISITES
-        prereqs = data.get("prerequisites", [])
+        # 2. DRAFT
+        draft_resp = await self._llm.send(
+            "claude", DRAFT_SECTION.format(
+                goal=project.goal, insight_text=insight.text, context=context,
+            ),
+        )
+
+        # 3. EVALUATE
+        result = await self._consensus.run(task=None, backends=None)
+        if result.verdict == Verdict.REJECT:
+            new_d = insight.dispute_count + 1
+            status = InsightStatus.SHELVED if new_d >= self._max_disputes() else InsightStatus.DISPUTED
+            return {"dispute_count": new_d, "status": status}
+        return _Draft(draft_resp.text, data.get("prerequisites", []), data.get("concepts", []))
+
+    async def _save_draft(self, insight: Insight, project: Project, draft: _Draft) -> None:
+        prereqs = draft.prerequisites
         for name in prereqs:
             canon = canonicalize(name)
             if not await self._store.get_concept(canon, project.id):
@@ -92,27 +130,12 @@ class Processor:
                     established_in_section=None, project_id=project.id, domain=None,
                 ))
 
-        # 3. DRAFT
-        draft_resp = await self._llm.send(
-            "claude", DRAFT_SECTION.format(
-                goal=project.goal, insight_text=insight.text, context=context,
-            ),
-        )
-
-        # 4. EVALUATE
-        result = await self._consensus.run(task=None, backends=None)
-        if result.verdict == Verdict.REJECT:
-            new_d = insight.dispute_count + 1
-            status = InsightStatus.SHELVED if new_d >= self._max_disputes() else InsightStatus.DISPUTED
-            await self._store.update_insight(insight.id, dispute_count=new_d, status=status)
-            return
-
-        # 5. ADD section
+        sections = await self._store.list_sections(project.id)
         sid, now = generate_id(), datetime.now(timezone.utc)
-        concepts = data.get("concepts", [])
-        title = draft_resp.text.split("\n")[0].strip("# ").strip() or "New Section"
+        concepts = draft.concepts
+        title = draft.text.split("\n")[0].strip("# ").strip() or "New Section"
         section = Section(
-            id=sid, project_id=project.id, title=title, content=draft_resp.text,
+            id=sid, project_id=project.id, title=title, content=draft.text,
             status=SectionStatus.PROVISIONAL, order_index=len(sections),
             establishes=[canonicalize(c) for c in concepts],
             requires=[canonicalize(p) for p in prereqs],

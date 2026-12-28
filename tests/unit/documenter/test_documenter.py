@@ -1,7 +1,9 @@
 """Tests for the Documenter Engine — Section 9 of Design Spec."""
 
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+import asyncio
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import uuid
 
@@ -933,3 +935,292 @@ class TestParseJsonFallback:
 
         # No LLM call should have been made
         llm.send.assert_not_called()
+
+
+@pytest.fixture
+async def incorporation(tmp_path, event_bus):
+    from documenter.src.context import ContextBuilder
+    from documenter.src.processor import Processor
+    from shared.config import Config
+
+    store = StateStore(tmp_path / "document.db")
+    await store.connect()
+    try:
+        project = _project()
+        await store.create_project(project)
+        cfg = Config.__new__(Config)
+        cfg._data = {}
+        cfg._project = None
+        llm = _mock_llm()
+        llm.send_structured.return_value = _make_llm_response(
+            '{"prerequisites": ["Base Topic"], "concepts": ["New Topic"]}'
+        )
+        consensus = _mock_consensus()
+        processor = Processor(store, llm, consensus, event_bus, ContextBuilder(store, cfg), cfg)
+        yield store, project, processor, llm, consensus
+    finally:
+        await store.close()
+
+
+async def _assert_no_document(store, project):
+    assert await store.list_sections(project.id) == []
+    assert await store.list_concepts(project.id) == []
+
+
+async def test_transient_draft_leaves_no_prerequisite(incorporation):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight(dispute_count=1, transient_failure_count=2)
+    await store.create_insight(ins)
+    llm.send.side_effect = LLMError("busy", backend="claude", is_transient=True)
+    await processor.incorporate_insight(ins, project)
+    llm.send.assert_awaited_once()
+    consensus.run.assert_not_awaited()
+    current = await store.get_insight(ins.id)
+    assert current == replace(ins, status=InsightStatus.TRANSIENT_FAILURE,
+                              transient_failure_count=3, updated_at=current.updated_at)
+    assert await store.get_concept("base_topic", project.id) is None
+    await _assert_no_document(store, project)
+
+
+async def test_model_preparation_releases_write_scope(incorporation):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+
+    async def check_scope(*args, **kwargs):
+        assert store._owner is not asyncio.current_task()
+        return DEFAULT
+
+    for callback in (llm.send_structured, llm.send, consensus.run):
+        callback.side_effect = check_scope
+    await processor.incorporate_insight(ins, project)
+    consensus.run.assert_awaited_once()
+
+
+@pytest.mark.parametrize("case", ["missing", "foreign", "stale", "status", "time", "section"])
+async def test_eligibility(incorporation, case):
+    store, project, processor, llm, consensus = incorporation
+    fields = {
+        "foreign": {"project_id": "other"},
+        "status": {"status": InsightStatus.DISPUTED},
+        "time": {"incorporated_at": _now()},
+        "section": {"incorporated_in_section": "linked"},
+    }
+    await store.create_project(_project("other"))
+    ins = _insight(**fields.get(case, {}))
+    if case != "missing":
+        await store.create_insight(ins)
+    supplied = replace(ins, tags=["changed"]) if case == "stale" else ins
+    await processor.incorporate_insight(supplied, project)
+    llm.send_structured.assert_not_awaited()
+    llm.send.assert_not_awaited()
+    consensus.run.assert_not_awaited()
+    assert await store.get_insight(ins.id) == (None if case == "missing" else ins)
+    await _assert_no_document(store, project)
+
+
+@pytest.mark.parametrize("count,status", [
+    (0, InsightStatus.INCORPORATED), (1, InsightStatus.DISPUTED), (2, InsightStatus.SHELVED),
+])
+async def test_outcomes(incorporation, count, status):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight(dispute_count=count)
+    await store.create_insight(ins)
+    if status == InsightStatus.INCORPORATED:
+        llm.send_structured.return_value = _make_llm_response('{"is_duplicate": true}')
+    else:
+        consensus.run.return_value = _make_consensus(Verdict.REJECT)
+        count += 1
+    await processor.incorporate_insight(ins, project)
+    if status == InsightStatus.INCORPORATED:
+        llm.send.assert_not_awaited()
+        consensus.run.assert_not_awaited()
+    current = await store.get_insight(ins.id)
+    assert current == replace(ins, status=status, dispute_count=count, updated_at=current.updated_at)
+    await _assert_no_document(store, project)
+
+
+@pytest.mark.parametrize("error", [
+    LLMError("fatal", backend="claude", is_transient=False), RuntimeError("unexpected"),
+    asyncio.CancelledError(),
+])
+async def test_outcomes_propagate(incorporation, error):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    consensus.run.side_effect = error
+    with pytest.raises(type(error)) as caught:
+        await processor.incorporate_insight(ins, project)
+    assert caught.value is error
+    assert await store.get_insight(ins.id) == ins
+    await _assert_no_document(store, project)
+
+
+@pytest.mark.parametrize("change", [
+    "text", "timestamp", "status", "foreign", "incorporated", "duplicate", "reject", "shelve", "transient",
+])
+async def test_stale_preparation(incorporation, change):
+    store, project, processor, llm, consensus = incorporation
+    await store.create_project(_project("other"))
+    ins = _insight(dispute_count=2 if change == "shelve" else 0)
+    await store.create_insight(ins)
+    changes = {
+        "text": dict(text="edited", updated_at=ins.updated_at),
+        "timestamp": dict(updated_at=ins.updated_at + timedelta(seconds=1)),
+        "status": dict(status=InsightStatus.SHELVED),
+        "foreign": dict(project_id="other"),
+        "incorporated": dict(status=InsightStatus.INCORPORATED, incorporated_at=_now()),
+    }
+    newer = None
+
+    async def invalidate(*args, **kwargs):
+        nonlocal newer
+        fields = changes.get(change, dict(dispute_count=7, transient_failure_count=5,
+                                          updated_at=ins.updated_at))
+        await store.update_insight(ins.id, **fields)
+        newer = await store.get_insight(ins.id)
+        assert newer == replace(ins, updated_at=newer.updated_at, **{
+            k: v for k, v in fields.items() if k != "updated_at"
+        })
+        if "updated_at" in fields:
+            assert newer.updated_at == fields["updated_at"]
+        if change == "duplicate":
+            return _make_llm_response('{"is_duplicate": true}')
+        if change == "transient":
+            raise LLMError("busy", backend="claude", is_transient=True)
+        return _make_consensus(Verdict.REJECT if change in ("reject", "shelve") else Verdict.ACCEPT)
+
+    callback = llm.send_structured if change == "duplicate" else consensus.run
+    callback.side_effect = invalidate
+    await processor.incorporate_insight(ins, project)
+    callback.assert_awaited_once()
+    llm.send_structured.assert_awaited_once()
+    assert await store.get_insight(ins.id) == newer
+    await _assert_no_document(store, project)
+    await _assert_no_document(store, _project("other"))
+
+
+@pytest.mark.parametrize("phase", ["dedup", "draft", "consensus"])
+async def test_concurrent_writer(incorporation, phase):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def wait_for_writer(*args, **kwargs):
+        paused.set()
+        await resume.wait()
+        return DEFAULT
+
+    callbacks = {"dedup": llm.send_structured, "draft": llm.send, "consensus": consensus.run}
+    callbacks[phase].side_effect = wait_for_writer
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        tasks.create_task(processor.incorporate_insight(ins, project))
+        await paused.wait()
+        await _assert_no_document(store, project)
+        other = _section()
+        await store.create_section(other)
+        assert await store.get_section(other.id) == other
+        resume.set()
+    first, second = await store.list_sections(project.id)
+    assert first == other
+    assert second.order_index == 1 and second.source_insight_id == ins.id
+
+
+async def test_concurrent_consensus_child(incorporation):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    event = Event("review", _now(), "test", {}, _gen_id())
+
+    async def publish(*args, **kwargs):
+        await asyncio.create_task(store.persist_event(event))
+        return DEFAULT
+
+    consensus.run.side_effect = publish
+    async with asyncio.timeout(5):
+        await processor.incorporate_insight(ins, project)
+    assert await store.list_events() == [event]
+
+
+async def test_concurrent_incorporations(incorporation):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    ready = asyncio.Barrier(2)
+
+    async def synchronize(*args, **kwargs):
+        await ready.wait()
+        return DEFAULT
+
+    consensus.run.side_effect = synchronize
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        for _ in range(2):
+            tasks.create_task(processor.incorporate_insight(ins, project))
+    assert consensus.run.await_count == 2
+    section, = await store.list_sections(project.id)
+    assert section.source_insight_id == ins.id
+    assert (await store.get_insight(ins.id)).incorporated_in_section == section.id
+
+
+@pytest.mark.parametrize("stage", ["prerequisite", "cancel", "section", "established"])
+async def test_atomic_rollback(incorporation, monkeypatch, stage):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    independent, subsequent = _insight(), _insight()
+    await store.create_insight(independent)
+    written, resume = asyncio.Event(), asyncio.Event()
+    method = "create_section" if stage == "section" else "create_concept"
+    original = getattr(store, method)
+
+    async def interrupt(record):
+        await original(record)
+        if stage == "established" and record.established_in_section is None:
+            return
+        written.set()
+        await resume.wait()
+        raise RuntimeError("after insert")
+
+    monkeypatch.setattr(store, method, interrupt)
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(processor.incorporate_insight(ins, project))
+        try:
+            await written.wait()
+            assert store._owner is task
+            if stage == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                resume.set()
+                with pytest.raises(RuntimeError, match="after insert"):
+                    await task
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await store.create_insight(subsequent)
+        await store.close()
+        await store.connect()
+    await _assert_no_document(store, project)
+    for expected in (ins, independent, subsequent):
+        assert await store.get_insight(expected.id) == expected
+
+
+async def test_atomic_success(incorporation):
+    store, project, processor, llm, consensus = incorporation
+    ins = _insight()
+    await store.create_insight(ins)
+    await processor.incorporate_insight(ins, project)
+    await store.close()
+    await store.connect()
+    section, = await store.list_sections(project.id)
+    assert section.source_insight_id == ins.id
+    assert section.requires == ["base_topic"]
+    assert section.establishes == ["new_topic"]
+    assert (await store.get_concept("base_topic", project.id)).established_in_section is None
+    assert (await store.get_concept("new_topic", project.id)).established_in_section == section.id
+    current = await store.get_insight(ins.id)
+    assert current.incorporated_at is not None
+    assert current == replace(ins, status=InsightStatus.INCORPORATED, incorporated_at=current.incorporated_at,
+                              incorporated_in_section=section.id, updated_at=current.updated_at)
