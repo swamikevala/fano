@@ -2,7 +2,9 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from unittest.mock import patch
 
 import pytest
@@ -26,6 +28,7 @@ from shared.models import (
     Project,
     ProjectStatus,
     ResearchDomain,
+    ResonanceCardRecord,
     Section,
     SectionStatus,
     Seed,
@@ -33,10 +36,12 @@ from shared.models import (
     SeedStatus,
     SeedType,
     Source,
+    SourceChunk,
     Thread,
     ThreadStatus,
     User,
     generate_id,
+    verify_quote_in_chunk,
 )
 from shared.store import StateStore
 
@@ -1275,3 +1280,105 @@ async def test_store_rejects_foreign_section_annotation(disk_store):
     assert await db.get_setting("contender_survived") == "yes"
     assert await db.get_annotation("in-tx-rej") is None
     assert await db.get_annotation("paused-rej") is None
+
+
+def _chunk(source, index, text):
+    return SourceChunk(
+        generate_id(), source.id, source.project_id, index, f"page {index + 1}",
+        text, sha256(text.encode()).hexdigest(), _now(),
+    )
+
+
+class TestSourceChunksAndCards:
+    async def test_persistent_index_tracks_chunk_changes(self, disk_store):
+        store = disk_store
+        await store.create_project(_project())
+        source = _source()
+        await store.create_source(source)
+        chunk = _chunk(source, 0, "original")
+        await store.create_source_chunk(chunk)
+        await _reopen(store)
+        assert await store.search_source_chunks("proj-1", "original") == [chunk]
+        await store._execute_write("UPDATE source_chunks SET text=? WHERE id=?", ("changed", chunk.id))
+        assert await store.search_source_chunks("proj-1", "original") == []
+        assert await store.search_source_chunks("proj-1", "changed") == [replace(chunk, text="changed")]
+        await store._execute_write("DELETE FROM source_chunks WHERE id=?", (chunk.id,))
+        assert await store._get_row("source_chunks_fts", "chunk_id=?", (chunk.id,)) is None
+
+    async def test_project_scope_and_ranking(self, loaded_store):
+        store = loaded_store
+        await store.create_project(_project("other"))
+        local, foreign = _source(), _source("other")
+        await store.create_source(local)
+        await store.create_source(foreign)
+        weak = _chunk(local, 0, "diagram in a long explanation of a line")
+        strong = _chunk(local, 1, "diagram diagram diagram")
+        private = _chunk(foreign, 0, "diagram diagram diagram diagram secret")
+        for chunk in (strong, private, weak):
+            await store.create_source_chunk(chunk)
+        with pytest.raises(StoreError):
+            await store.create_source_chunk(replace(_chunk(local, 2, "leak"), project_id="other"))
+        assert await store.list_source_chunks(local.project_id) == [weak, strong]
+        assert await store.list_source_chunks("other", local.id) == []
+        assert await store.search_source_chunks(local.project_id, "diagram") == [strong, weak]
+        assert await store.search_source_chunks(local.project_id, "diagram", limit=1) == [strong]
+        assert await store.search_source_chunks(local.project_id, "secret") == []
+        assert await store.search_source_chunks("other", "diagram") == [private]
+        assert await store.search_source_chunks("other", "leak") == []
+
+    async def test_fts_literals_and_rollback(self, loaded_store):
+        store = loaded_store
+        source = _source()
+        await store.create_source(source)
+        chunk = _chunk(source, 0, "शिव शक्ति x² + y = α")
+        with pytest.raises(RuntimeError):
+            async with store.transaction():
+                await store.create_source_chunk(chunk)
+                assert await store.search_source_chunks("proj-1", "शिव") == [chunk]
+                raise RuntimeError
+        assert await store.search_source_chunks("proj-1", "शिव") == []
+        await store.create_source_chunk(chunk)
+        for query in ('"शिव":', "शक्ति", "x² + y = α", "page:1", "शिव\x00*"):
+            assert await store.search_source_chunks("proj-1", query) == [chunk]
+        for query in ("", " :*()!? ", "शव", "शक्त", 'शिव" OR secret --', "NOT"):
+            assert await store.search_source_chunks("proj-1", query) == []
+        assert verify_quote_in_chunk("शिव शक्ति", (await store.list_source_chunks("proj-1"))[0].text)
+
+    async def test_resonance_card(self, loaded_store):
+        store = loaded_store
+        await store.create_project(_project("other"))
+        await store.create_insight(_insight("other", iid="foreign"))
+        card = ResonanceCardRecord(
+            "card", "proj-1", "Incidence", "Source, p. 2", "geometry", "point on line",
+            ["α", "β"], "One intersection", "Disjoint lines", "draft", None, None, _now(),
+        )
+        with pytest.raises(StoreError):
+            await store.create_resonance_card(replace(card, target_insight_id="foreign"))
+        await store.create_resonance_card(card)
+        assert await store.get_resonance_card(card.id, "proj-1") == card
+        assert await store.get_resonance_card(card.id, "other") is None
+        assert await store.list_resonance_cards("other") == []
+        with pytest.raises(StoreError):
+            await store.update_resonance_card(card.id, "other", status="accepted")
+        for changes in ({"target_insight_id": "foreign"}, {"id": "new"}, {"title=? --": "x"}):
+            with pytest.raises(StoreError):
+                await store.update_resonance_card(card.id, "proj-1", **changes)
+        assert await store.list_resonance_cards("proj-1") == [card]
+        changes = dict(status="reviewed", blind_verdict="pass", target_insight_id="i1",
+                       mathematical_candidates=["γ"])
+        await store.update_resonance_card(card.id, "proj-1", **changes)
+        assert await store.list_resonance_cards("proj-1", "draft") == []
+        assert await store.list_resonance_cards("proj-1", "reviewed") == [replace(card, **changes)]
+
+    async def test_system_metric(self, store):
+        await store.record_metric(None, "system", 1.0)
+        assert (await store.query_metrics("system"))[0]["project_id"] is None
+
+
+@pytest.mark.parametrize("quote, expected", [
+    ("Śiva 42", True), ("\tŚiva\n  42\u00a0शिव ", True),
+    ("", False), (" \n ", False), ("Śiva 43", False), ("Śiva invented", False),
+    ("śiva 42", False), ("Siva", False), ("शव", False),
+])
+def test_verify_quote_in_chunk(quote, expected):
+    assert verify_quote_in_chunk(quote, "Before Śiva 42\nशिव after") is expected

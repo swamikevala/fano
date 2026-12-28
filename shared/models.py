@@ -42,6 +42,12 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
+def verify_quote_in_chunk(quote: str, chunk_text: str) -> bool:
+    """Match a nonempty literal substring, ignoring only whitespace variation."""
+    needle = " ".join(quote.split())
+    return bool(needle) and needle in " ".join(chunk_text.split())
+
+
 # ============================================================
 # Enumerations
 # ============================================================
@@ -312,6 +318,35 @@ class Source:
     trust_tier: str | None
     content_hash: str | None
     evaluated_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class SourceChunk:
+    id: str
+    source_id: str
+    project_id: str
+    chunk_index: int
+    locator: str
+    text: str
+    sha256: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ResonanceCardRecord:
+    id: str
+    project_id: str
+    title: str
+    source_citation: str
+    domain: str
+    relational_skeleton: str
+    mathematical_candidates: list[str]
+    discriminating_prediction: str
+    kill_condition: str
+    status: str
+    blind_verdict: str | None
+    target_insight_id: str | None
     created_at: datetime
 
 
@@ -643,6 +678,22 @@ class StateStoreInterface(ABC):
     async def get_source_by_url(self, url: str, project_id: str) -> Source | None: ...
     @abstractmethod
     async def list_sources(self, project_id: str) -> list[Source]: ...
+    @abstractmethod
+    async def create_source_chunk(self, chunk: SourceChunk) -> None: ...
+    @abstractmethod
+    async def list_source_chunks(self, project_id: str, source_id: str | None = None) -> list[SourceChunk]: ...
+    @abstractmethod
+    async def search_source_chunks(self, project_id: str, query: str, limit: int = 20) -> list[SourceChunk]: ...
+
+    # -- Resonance cards --
+    @abstractmethod
+    async def create_resonance_card(self, card: ResonanceCardRecord) -> None: ...
+    @abstractmethod
+    async def get_resonance_card(self, card_id: str, project_id: str) -> ResonanceCardRecord | None: ...
+    @abstractmethod
+    async def list_resonance_cards(self, project_id: str, status: str | None = None) -> list[ResonanceCardRecord]: ...
+    @abstractmethod
+    async def update_resonance_card(self, card_id: str, project_id: str, **fields: object) -> None: ...
 
     # -- Findings --
     @abstractmethod
@@ -660,7 +711,7 @@ class StateStoreInterface(ABC):
 
     # -- Metrics --
     @abstractmethod
-    async def record_metric(self, project_id: str, name: str, value: float, labels: dict | None = None) -> None: ...
+    async def record_metric(self, project_id: str | None, name: str, value: float, labels: dict | None = None) -> None: ...
     @abstractmethod
     async def query_metrics(self, name: str, since: datetime | None = None) -> list[dict]: ...
 
