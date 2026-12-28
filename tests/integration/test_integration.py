@@ -446,15 +446,18 @@ class TestSeedToInsight:
                 f"Expected reviewed insights, statuses: {[i.status for i in insights]}"
             )
 
-            # With our consensus mock (always ACCEPT, confidence=0.9), expect ATTESTED
-            attested = [i for i in insights if i.status == InsightStatus.ATTESTED]
-            assert len(attested) >= 1, (
-                f"Expected ATTESTED insights, statuses: {[i.status for i in insights]}"
+            # With consensus ACCEPT but no independent mathematical verification yet,
+            # insights must enter INTERESTING (never ATTESTED by agreement alone).
+            interesting = [i for i in insights if i.status == InsightStatus.INTERESTING]
+            assert len(interesting) >= 1, (
+                f"Expected INTERESTING insights, statuses: {[i.status for i in insights]}"
             )
+            assert [i for i in insights if i.status == InsightStatus.ATTESTED] == []
 
-            # Verify the explorer.insight.attested event was published
-            events = await store.list_events(topic="explorer.insight.attested")
-            assert len(events) >= 1, "Expected explorer.insight.attested event"
+            # Verify explorer.insight.interesting was published and explorer.insight.attested was NOT
+            assert await store.list_events(topic="explorer.insight.attested") == []
+            events = await store.list_events(topic="explorer.insight.interesting")
+            assert len(events) >= 1, "Expected explorer.insight.interesting event"
         finally:
             await store.close()
 
@@ -844,27 +847,106 @@ class TestFullPipeline:
             # Phase 1: Explorer runs one cycle -- seed -> thread -> insights -> review
             await explorer.run_one_cycle()
 
-            # Verify insights were created and attested
+            # Phase 1b: Unverified insights accepted by consensus become INTERESTING
+            # (entering Researcher immediately, while NOT prematurely entering Documenter)
             insights = await store.list_insights(project.id)
             assert len(insights) >= 1, "Explorer should have produced insights"
 
-            attested = [
-                i for i in insights if i.status == InsightStatus.ATTESTED
+            interesting = [
+                i for i in insights if i.status == InsightStatus.INTERESTING
             ]
-            assert len(attested) >= 1, (
-                f"Expected ATTESTED insights, statuses: {[i.status for i in insights]}"
+            assert len(interesting) >= 1, (
+                f"Expected INTERESTING insights prior to verification, statuses: {[i.status for i in insights]}"
+            )
+            assert documenter._insight_queue.qsize() == 0, (
+                "Documenter must not receive unverified insights before independent attestation"
             )
 
-            # Phase 2: Verify documenter received the insight.attested event
-            # The EventBus is synchronous delivery, so the documenter handler
-            # already ran during the explorer's publish call.
-            assert documenter._insight_queue.qsize() >= 1, (
-                "Documenter should have received attested insight via event"
-            )
-
-            # Phase 3: Verify researcher received the insight.attested event
+            # Phase 2: Researcher already received the unverified INTERESTING insights!
             assert len(researcher._insight_queue) >= 1, (
-                "Researcher should have received attested insight via event"
+                "Researcher should have received interesting insight via event"
+            )
+            queued_before_attest = len(researcher._insight_queue)
+
+            # Phase 3: Unrelated prose CANNOT be promoted by Fano triples; an actual persisted
+            # Fano-plane proposition IS verified, attested, delivered to Documenter, and deduplicated in Researcher.
+            from shared.verification import VerificationOutcome, verify_fano_incidence
+            unrelated_insight = interesting[0]
+            unrelated_ver = verify_fano_incidence(
+                [0, 1, 2, 3, 4, 5, 6],
+                [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+                source_insight_id=unrelated_insight.id,
+                statement_text=unrelated_insight.text,
+            )
+            assert unrelated_ver.outcome == VerificationOutcome.INCONCLUSIVE
+            refused = await explorer._review_panel.attest_verified_insight(
+                unrelated_insight.id, unrelated_ver,
+            )
+            assert refused is False
+            assert documenter._insight_queue.qsize() == 0
+
+            threads = await store.list_threads(project.id)
+            fano_statement = (
+                "The 7 cyclic triples mod 7 form the Fano plane PG(2,2).\n"
+                "```fano_verify\n"
+                + json.dumps({
+                    "kind": "fano_incidence",
+                    "points": [0, 1, 2, 3, 4, 5, 6],
+                    "lines": [
+                        [0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                        [4, 5, 0], [5, 6, 1], [6, 0, 2],
+                    ],
+                })
+                + "\n```"
+            )
+            fano_insight = Insight(
+                id=generate_id(),
+                project_id=project.id,
+                text=fano_statement,
+                confidence=Confidence.HIGH,
+                tags=["fano", "pg22"],
+                source_thread_id=threads[0].id,
+                extraction_model="claude",
+                status=InsightStatus.INTERESTING,
+                evaluation_scores={},
+                dispute_count=0,
+                transient_failure_count=0,
+                review_record=None,
+                blessed_at=None,
+                incorporated_at=None,
+                incorporated_in_section=None,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+            await store.create_insight(fano_insight)
+            await bus.publish(Event(
+                topic="explorer.insight.interesting",
+                timestamp=NOW,
+                source="explorer.review_panel",
+                payload={"insight_id": fano_insight.id, "verdict": "accept"},
+                correlation_id=generate_id(),
+            ))
+            queued_with_fano = len(researcher._insight_queue)
+            assert queued_with_fano == queued_before_attest + 1
+
+            ver_record = verify_fano_incidence(
+                [0, 1, 2, 3, 4, 5, 6],
+                [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+                source_insight_id=fano_insight.id,
+                statement_text=fano_insight.text,
+            )
+            assert ver_record.outcome == VerificationOutcome.CONFIRMED
+            promoted = await explorer._review_panel.attest_verified_insight(
+                fano_insight.id, ver_record,
+            )
+            assert promoted is True
+
+            # Documenter now receives the verified attested Fano insight, and Researcher deduplicates it
+            assert documenter._insight_queue.qsize() == 1, (
+                "Documenter should receive insight after verified attestation"
+            )
+            assert len(researcher._insight_queue) == queued_with_fano, (
+                "Researcher should deduplicate already-queued insight upon attestation"
             )
 
             # Phase 4: Process researcher work

@@ -429,13 +429,27 @@ class TestReviewPanel:
     async def test_review_attested(
         self, store: StateStore, event_bus: EventBus, mock_consensus: AsyncMock,
     ) -> None:
+        import json as _json
         from explorer.src.review import ReviewPanel
 
+        fano_claim = (
+            "The 7 cyclic triples mod 7 form the Fano plane PG(2,2).\n"
+            "```fano_verify\n"
+            + _json.dumps({
+                "kind": "fano_incidence",
+                "points": [0, 1, 2, 3, 4, 5, 6],
+                "lines": [
+                    [0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                    [4, 5, 0], [5, 6, 1], [6, 0, 2],
+                ],
+            })
+            + "\n```"
+        )
         seed = make_seed()
         await store.create_seed(seed)
         thread = make_thread(seed.id)
         await store.create_thread(thread)
-        insight = make_insight(thread.id)
+        insight = make_insight(thread.id, text=fano_claim)
         await store.create_insight(insight)
 
         mock_consensus.run.return_value = make_consensus_result(Verdict.ACCEPT, confidence=0.9)
@@ -584,7 +598,601 @@ class TestExplorationLoop:
         exchanges = await store.get_exchanges(threads[0].id)
         assert len(exchanges) >= min_exchanges
 
-        # Verify: insight was extracted and reviewed
+        # Verify: unverified prose insight accepted by consensus becomes INTERESTING (not ATTESTED)
         insights = await store.list_insights(SAMPLE_PROJECT.id)
         assert len(insights) >= 1
-        assert insights[0].status == InsightStatus.ATTESTED
+        assert insights[0].status == InsightStatus.INTERESTING
+
+
+async def test_unanimous_unverified_false_claim_not_attested(
+    store: StateStore, mock_llm: AsyncMock, config: Config,
+) -> None:
+    """Unanimous synthetic consensus agreement on an unverified false claim must NOT attest."""
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from researcher.src.engine import ResearcherEngine
+    from shared.models import ConsensusConfig
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+    false_claim = make_insight(
+        thread.id,
+        text="Every 7-point 7-line configuration with 3 points per line satisfies the Fano axiom even when two lines share two points.",
+    )
+    await store.create_insight(false_claim)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 9, "depth": 9}, "reasoning": "Agreed."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(
+            backends=["gemini", "claude"],
+            max_rounds=2,
+            min_valid_responses=2,
+            max_retries_per_backend=0,
+            decision_method="unanimous",
+        ),
+    )
+
+    researcher = ResearcherEngine(store, bus, mock_llm, real_consensus, config)
+    await researcher.initialize()
+
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(false_claim, SAMPLE_PROJECT)
+
+    assert status == InsightStatus.INTERESTING
+    persisted = await store.get_insight(false_claim.id)
+    assert persisted is not None
+    assert persisted.status == InsightStatus.INTERESTING
+    assert persisted.blessed_at is None
+    assert isinstance(persisted.review_record, dict)
+    assessment = persisted.review_record.get("assessment", persisted.review_record)
+    assert assessment["verdict"] == "accept"
+    assert assessment["confidence"] == pytest.approx(1.0)
+    assert await store.list_events(topic="explorer.insight.attested") == []
+    assert len(await store.list_events(topic="explorer.insight.interesting")) == 1
+    assert [i.id for i in researcher._insight_queue] == [false_claim.id]
+
+
+async def test_unanimous_agreement_with_checked_fano_counterexample_refuses_promotion(
+    store: StateStore, mock_llm: AsyncMock,
+) -> None:
+    """FALSE_AGREEMENT: unanimous real-engine ACCEPT on a defective Fano plane must be DISPUTED with witness."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    defective_fano_text = (
+        "Claim: replacing line [0,1,3] with [0,1,4] still preserves PG(2,2) unique-line incidence.\n"
+        "```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                [0, 1, 4], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    bad_insight = make_insight(thread.id, text=defective_fano_text)
+    await store.create_insight(bad_insight)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 10, "depth": 10}, "reasoning": "Unanimously endorsed."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(
+            backends=["gemini", "claude"],
+            max_rounds=2,
+            min_valid_responses=2,
+            max_retries_per_backend=0,
+            decision_method="unanimous",
+        ),
+    )
+
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(bad_insight, SAMPLE_PROJECT)
+
+    assert status == InsightStatus.DISPUTED
+    persisted = await store.get_insight(bad_insight.id)
+    assert persisted is not None
+    assert persisted.status == InsightStatus.DISPUTED
+    assert persisted.blessed_at is None
+    assert isinstance(persisted.review_record, dict)
+    ver = persisted.review_record["verification"]
+    assert ver["outcome"] == "counterexample"
+    assert ver["witness"] is not None
+    assert ver["witness"]["violation"] == "point_pair_incidence"
+    assert await store.list_events(topic="explorer.insight.attested") == []
+    assert len(await store.list_events(topic="explorer.insight.disputed")) == 1
+
+
+async def test_verified_fano_attestation_and_stale_digest_refusal(
+    store: StateStore, mock_llm: AsyncMock,
+) -> None:
+    """STALE_DIGEST: valid finite PG(2,2) attests with digest; mutating text invalidates & refuses old record."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+    from shared.verification import (
+        VerificationRecord,
+        is_insight_verified_for_current_statement,
+        statement_digest,
+    )
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    valid_fano_text = (
+        "Theorem: The 7 cyclic triples {i, i+1, i+3} mod 7 satisfy PG(2,2) Fano plane axioms.\n"
+        "```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                [0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    good_insight = make_insight(thread.id, text=valid_fano_text)
+    await store.create_insight(good_insight)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 9, "depth": 9}, "reasoning": "Sound."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(good_insight, SAMPLE_PROJECT)
+    assert status == InsightStatus.ATTESTED
+
+    persisted = await store.get_insight(good_insight.id)
+    assert persisted is not None
+    assert persisted.status == InsightStatus.ATTESTED
+    assert persisted.blessed_at is not None
+    assert is_insight_verified_for_current_statement(persisted) is True
+    old_ver = VerificationRecord.from_dict(persisted.review_record["verification"])
+    assert old_ver.statement_digest == statement_digest(valid_fano_text)
+    attested_events = await store.list_events(topic="explorer.insight.attested")
+    assert len(attested_events) == 1
+    assert attested_events[0].payload["statement_digest"] == old_ver.statement_digest
+
+    # Mutate persisted statement text and reset to INTERESTING; old VerificationRecord must be refused!
+    await store.update_insight(
+        good_insight.id,
+        text="Theorem (strengthened): Every finite projective plane of any order has 7 points.",
+        status=InsightStatus.INTERESTING,
+        blessed_at=None,
+    )
+    mutated = await store.get_insight(good_insight.id)
+    assert mutated is not None
+    assert is_insight_verified_for_current_statement(mutated) is False
+
+    promoted = await panel.attest_verified_insight(good_insight.id, old_ver)
+    assert promoted is False
+    after_refusal = await store.get_insight(good_insight.id)
+    assert after_refusal is not None
+    assert after_refusal.status == InsightStatus.INTERESTING
+    assert after_refusal.blessed_at is None
+    # Still only the original 1 attested event (no second attested event emitted)
+    assert len(await store.list_events(topic="explorer.insight.attested")) == 1
+
+
+async def test_contradictory_prose_with_valid_fano_triples_not_attested(
+    store: StateStore, mock_llm: AsyncMock, config: Config,
+) -> None:
+    """Attempt 1 Finding 1 regression: negated prose + valid triples must NOT attest."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from researcher.src.engine import ResearcherEngine
+    from shared.models import ConsensusConfig
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    negated_text = (
+        "These seven triples do not form a Fano plane.\n"
+        "```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                [0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    ins = make_insight(thread.id, text=negated_text)
+    await store.create_insight(ins)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 9, "depth": 9}, "reasoning": "Agree."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    researcher = ResearcherEngine(store, bus, mock_llm, real_consensus, config)
+    await researcher.initialize()
+
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(ins, SAMPLE_PROJECT)
+    assert status == InsightStatus.INTERESTING
+    assert await store.list_events(topic="explorer.insight.attested") == []
+    assert [i.id for i in researcher._insight_queue] == [ins.id]
+
+
+async def test_malformed_nested_line_payload_falls_back_to_interesting_and_research(
+    store: StateStore, mock_llm: AsyncMock, config: Config,
+) -> None:
+    """Attempt 1 Finding 3 regression: null line in fano_incidence must not crash or strand at REVIEWING."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from researcher.src.engine import ResearcherEngine
+    from shared.models import ConsensusConfig
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    malformed_text = (
+        "The 7 triples form the Fano plane PG(2,2).\n"
+        "```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                None, [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    ins = make_insight(thread.id, text=malformed_text)
+    await store.create_insight(ins)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 8, "depth": 8}, "reasoning": "OK."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    researcher = ResearcherEngine(store, bus, mock_llm, real_consensus, config)
+    await researcher.initialize()
+
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(ins, SAMPLE_PROJECT)
+    assert status == InsightStatus.INTERESTING
+    persisted = await store.get_insight(ins.id)
+    assert persisted is not None and persisted.status == InsightStatus.INTERESTING
+    assert persisted.review_record["verification"]["outcome"] == "execution_failure"
+    assert await store.list_events(topic="explorer.insight.attested") == []
+    assert [i.id for i in researcher._insight_queue] == [ins.id]
+
+
+async def test_researcher_concurrent_queue_deduplication_across_await(
+    store: StateStore, mock_llm: AsyncMock, mock_consensus: AsyncMock, config: Config,
+) -> None:
+    """Attempt 1 Finding 4 regression: overlapping interesting & attested handlers enqueue ID once."""
+    from researcher.src.engine import ResearcherEngine
+
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+    ins = make_insight(thread.id, text="Concurrent queue deduplication test.")
+    await store.create_insight(ins)
+
+    bus = EventBus(store)
+    researcher = ResearcherEngine(store, bus, mock_llm, mock_consensus, config)
+    await researcher.initialize()
+
+    orig_get = store.get_insight
+
+    async def yielding_get_insight(insight_id: str) -> Insight | None:
+        await asyncio.sleep(0)
+        return await orig_get(insight_id)
+
+    store.get_insight = yielding_get_insight  # type: ignore[method-assign]
+    try:
+        ev1 = Event(topic="explorer.insight.interesting", timestamp=NOW, source="test", payload={"insight_id": ins.id}, correlation_id="c1")
+        ev2 = Event(topic="explorer.insight.attested", timestamp=NOW, source="test", payload={"insight_id": ins.id}, correlation_id="c2")
+        await asyncio.gather(
+            researcher._on_insight_attested(ev1),
+            researcher._on_insight_attested(ev2),
+        )
+    finally:
+        store.get_insight = orig_get  # type: ignore[method-assign]
+
+    assert [i.id for i in researcher._insight_queue] == [ins.id]
+
+
+@pytest.mark.parametrize(
+    "false_prose",
+    [
+        "The 7 cyclic triples {i, i+1, i+2} mod 7 satisfy PG(2,2) Fano plane axioms.",
+        "Every line of the Fano plane is incident with four points.",
+        "These seven triples form a Fano plane and 2 = 3.",
+    ],
+)
+async def test_false_propositions_with_valid_fano_payload_refuse_attestation(
+    store: StateStore, mock_llm: AsyncMock, config: Config, false_prose: str,
+) -> None:
+    """Attempt 2 Finding 1 regression: false cyclic formula or extra false claim + valid payload must NOT attest."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    text_with_valid_block = (
+        false_prose
+        + "\n```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                [0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    ins = make_insight(thread.id, text=text_with_valid_block)
+    await store.create_insight(ins)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 10, "depth": 10}, "reasoning": "Agree."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(ins, SAMPLE_PROJECT)
+    assert status == InsightStatus.INTERESTING
+    persisted = await store.get_insight(ins.id)
+    assert persisted is not None and persisted.status == InsightStatus.INTERESTING
+    assert persisted.blessed_at is None
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+
+async def test_defective_embedded_spec_cannot_be_overridden_by_external_valid_lines(
+    store: StateStore, mock_consensus: AsyncMock,
+) -> None:
+    """Attempt 2 Finding 2 regression: defective embedded spec cannot attest via external valid lines."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from shared.verification import (
+        VerificationOutcome,
+        verify_fano_incidence,
+        verify_structured_insight,
+    )
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    defective_statement = (
+        "These seven triples form a Fano plane.\n"
+        "```fano_verify\n"
+        + _json.dumps({
+            "kind": "fano_incidence",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [
+                [0, 1, 4], [1, 2, 4], [2, 3, 5], [3, 4, 6],
+                [4, 5, 0], [5, 6, 1], [6, 0, 2],
+            ],
+        })
+        + "\n```"
+    )
+    ins = make_insight(thread.id, text=defective_statement, status=InsightStatus.DISPUTED)
+    await store.create_insight(ins)
+
+    structured_res = verify_structured_insight(ins)
+    assert structured_res is not None
+    assert structured_res.outcome == VerificationOutcome.COUNTEREXAMPLE
+
+    override_attempt = verify_fano_incidence(
+        [0, 1, 2, 3, 4, 5, 6],
+        [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+        source_insight_id=ins.id,
+        statement_text=defective_statement,
+    )
+    assert override_attempt.outcome == VerificationOutcome.INCONCLUSIVE
+
+    panel = ReviewPanel(mock_consensus, store, bus)
+    promoted = await panel.attest_verified_insight(ins.id, override_attempt)
+    assert promoted is False
+    persisted = await store.get_insight(ins.id)
+    assert persisted is not None and persisted.status == InsightStatus.DISPUTED
+    assert persisted.blessed_at is None
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+
+@pytest.mark.parametrize(
+    "adversarial_text",
+    [
+        'These seven triples form a Fano plane.\n```json\n{"kind":"fano_incidence","proposition":"Every line contains four points.","points":[0,1,2,3,4,5,6],"lines":[[0,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]]}\n```',
+        '{"proposition":"2 = 3","verification_spec":{"kind":"fano_incidence","proposition":"fano_plane_pg22","points":[0,1,2,3,4,5,6],"lines":[[0,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]]}}',
+        'These seven triples form a Fano plane.\n```json\n{"kind":"fano_incidence","points":[0,1,2,3,4,5,6],"lines":[[false,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]]}\n```',
+    ],
+)
+async def test_nested_false_proposition_and_boolean_point_spoofing_refuse_attestation(
+    store: StateStore, mock_llm: AsyncMock, adversarial_text: str,
+) -> None:
+    """Attempt 3 Findings 1 & 2 regression across both ReviewPanel.review and attest_verified_insight."""
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+    from shared.verification import is_valid_attestation_record, verify_fano_incidence
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+    ins = make_insight(thread.id, text=adversarial_text)
+    await store.create_insight(ins)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 10, "depth": 10}, "reasoning": "Agree."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    panel = ReviewPanel(real_consensus, store, bus)
+    status = await panel.review(ins, SAMPLE_PROJECT)
+    assert status in (InsightStatus.INTERESTING, InsightStatus.DISPUTED)
+    assert status != InsightStatus.ATTESTED
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+    # Direct promotion API attempt with valid integer triples MUST also refuse!
+    ext_rec = verify_fano_incidence(
+        [0, 1, 2, 3, 4, 5, 6],
+        [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+        source_insight_id=ins.id,
+        statement_text=adversarial_text,
+    )
+    assert is_valid_attestation_record(ext_rec, insight_id=ins.id, statement_text=adversarial_text) is False
+    promoted = await panel.attest_verified_insight(ins.id, ext_rec)
+    assert promoted is False
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+
+
+@pytest.mark.parametrize(
+    "attempt4_payload",
+    [
+        # Duplicate proposition key concealing '2 = 3'
+        '{"proposition":"2 = 3","kind":"fano_incidence","points":[0,1,2,3,4,5,6],"lines":[[0,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]],"proposition":"fano_plane_pg22"}',
+        # Duplicate lines key concealing defective [[false,1,3]]
+        '{"lines":[[false,1,3]],"kind":"fano_incidence","points":[0,1,2,3,4,5,6],"lines":[[0,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]],"proposition":"fano_plane_pg22"}',
+        # Mixed-case mathematical variable {i, I+1, i+3}
+        'The 7 cyclic triples {i, I+1, i+3} mod 7 form a Fano plane.\n```json\n{"kind":"fano_incidence","points":[0,1,2,3,4,5,6],"lines":[[0,1,3],[1,2,4],[2,3,5],[3,4,6],[4,5,0],[5,6,1],[6,0,2]],"proposition":"fano_plane_pg22"}\n```',
+    ],
+)
+async def test_duplicate_json_keys_and_mixed_case_variables_refuse_both_promotion_paths(
+    store: StateStore, mock_llm: AsyncMock, attempt4_payload: str,
+) -> None:
+    """FANO-009 Attempt 4 Findings 1 & 2 exact regressions across ReviewPanel.review and attest_verified_insight."""
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+    from shared.verification import verify_fano_incidence, verify_structured_insight
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+    ins = make_insight(thread.id, text=attempt4_payload)
+    await store.create_insight(ins)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 10, "depth": 10}, "reasoning": "Agree."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    panel = ReviewPanel(real_consensus, store, bus)
+
+    status = await panel.review(ins, SAMPLE_PROJECT)
+    assert status == InsightStatus.INTERESTING
+    persisted = await store.get_insight(ins.id)
+    assert persisted is not None and persisted.status == InsightStatus.INTERESTING
+    assert persisted.blessed_at is None
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+    v_struct = verify_structured_insight(ins)
+    assert v_struct is not None
+    assert await panel.attest_verified_insight(ins.id, v_struct) is False
+
+    v_direct = verify_fano_incidence(
+        [0, 1, 2, 3, 4, 5, 6],
+        [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+        source_insight_id=ins.id,
+        statement_text=attempt4_payload,
+    )
+    assert await panel.attest_verified_insight(ins.id, v_direct) is False
+    assert await store.list_events(topic="explorer.insight.attested") == []

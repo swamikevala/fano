@@ -62,6 +62,7 @@ class ResearcherEngine(ModuleInterface):
         self._extractor = FindingExtractor(llm_client, config)
 
         self._insight_queue: list[Insight] = []
+        self._inflight_insight_ids: set[str] = set()
         self._directed_queue: list[dict[str, Any]] = []
 
     @property
@@ -70,6 +71,9 @@ class ResearcherEngine(ModuleInterface):
 
     async def initialize(self) -> bool:
         """Subscribe to events."""
+        self._bus.subscribe(
+            "explorer.insight.interesting", self._on_insight_attested,
+        )
         self._bus.subscribe(
             "explorer.insight.attested", self._on_insight_attested,
         )
@@ -137,10 +141,20 @@ class ResearcherEngine(ModuleInterface):
 
     async def _on_insight_attested(self, event: Event) -> None:
         insight_id = event.payload.get("insight_id")
-        if insight_id:
+        if not insight_id:
+            return
+        if (
+            insight_id in self._inflight_insight_ids
+            or any(existing.id == insight_id for existing in self._insight_queue)
+        ):
+            return
+        self._inflight_insight_ids.add(insight_id)
+        try:
             insight = await self._store.get_insight(insight_id)
-            if insight:
+            if insight and not any(existing.id == insight_id for existing in self._insight_queue):
                 self._insight_queue.append(insight)
+        finally:
+            self._inflight_insight_ids.discard(insight_id)
 
     async def _on_research_request(self, event: Event) -> None:
         self._directed_queue.append({
