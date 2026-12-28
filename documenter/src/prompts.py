@@ -75,16 +75,38 @@ If no changes needed, respond with "NO_CHANGES".
 Otherwise, respond with the revised content.
 """
 
-EVALUATE_DRAFT = """Evaluate the following draft section for a research document.
+_REVIEW_INSTRUCTIONS = """
+Score each criterion from 0.0 to 1.0.
+{criteria}
+
+Give a verdict of accept, reject or uncertain. Respond with one JSON object
+containing "verdict", "scores" (criterion names mapped to numbers) and "reasoning".
+"""
+
+EVALUATE_DRAFT = """Evaluate whether the proposed draft accurately represents
+the source insight and supports the research goal.
 
 RESEARCH GOAL: {goal}
 
-DRAFT:
-{draft}
+SOURCE INSIGHT:
+{source}
 
-Score on these criteria (0.0 - 1.0):
-{criteria}
+PROPOSED DRAFT:
+{proposal}
+""" + _REVIEW_INSTRUCTIONS
 
-Respond in JSON:
-{{"verdict": "accept" or "reject", "scores": {{"criterion_name": score}}, "reasoning": "..."}}
-"""
+EVALUATE_REVISION = """Evaluate whether the proposed revision addresses the
+annotation while preserving accurate material from the original section.
+
+RESEARCH GOAL: {goal}
+
+ORIGINAL SECTION TITLE: {title}
+ORIGINAL CONTENT:
+{original}
+
+ANNOTATION:
+{source}
+
+PROPOSED REVISION:
+{proposal}
+""" + _REVIEW_INSTRUCTIONS

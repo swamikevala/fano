@@ -9,21 +9,24 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from llm.src.consensus.parsing import parse_review_response
 from shared.errors import LLMError, StoreError
 from shared.logging import get_logger
 from shared.models import (
-    AnnotationStatus, AnnotationType, Concept, InsightStatus,
+    AnnotationStatus, AnnotationType, Concept, ConsensusTaskInterface, InsightStatus,
     Section, SectionStatus, Verdict, generate_id,
 )
 from documenter.src.annotations import AnnotationHandler, _is_nonblank_str
 from documenter.src.context import canonicalize
-from documenter.src.prompts import DEDUP_CHECK, DRAFT_SECTION, REVISE_SECTION
+from documenter.src.prompts import (
+    DEDUP_CHECK, DRAFT_SECTION, EVALUATE_DRAFT, EVALUATE_REVISION, REVISE_SECTION,
+)
 
 if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import (
-        Annotation, ConsensusEngineInterface, EventBusInterface,
-        Insight, LLMClientInterface, Project, StateStoreInterface,
+        Annotation, ConsensusEngineInterface, EvaluationCriterion, EventBusInterface,
+        Insight, LLMClientInterface, ParsedResponse, Project, RoundResult, StateStoreInterface,
     )
     from documenter.src.context import ContextBuilder
 
@@ -35,6 +38,44 @@ class _Draft:
     text: str
     prerequisites: list[str]
     concepts: list[str]
+
+
+class _EditorialReviewTask(ConsensusTaskInterface):
+    def __init__(self, project: Project, template: str, **fields: str) -> None:
+        self._criteria = list(project.evaluation_criteria)
+        criteria = "\n".join(
+            f"- {c.name} (weight {c.weight}): {c.description}" for c in self._criteria
+        )
+        self._prompt = template.format(goal=project.goal, criteria=criteria, **fields)
+
+    def get_prompt(self, round_num: int, prior_rounds: list[RoundResult], backend: str) -> str:
+        prior = "\n".join(
+            f"{response.backend}: {response.reasoning}"
+            for previous in prior_rounds for response in previous.responses
+            if response.reasoning
+        )
+        if prior:
+            return f"{self._prompt}\nPrevious reviewer reasoning:\n{prior}"
+        return self._prompt
+
+    def parse_response(self, text: str) -> ParsedResponse:
+        return parse_review_response(text, [c.name for c in self._criteria])
+
+    def get_evaluation_criteria(self) -> list[EvaluationCriterion]:
+        return list(self._criteria)
+
+
+class DraftReviewTask(_EditorialReviewTask):
+    def __init__(self, project: Project, insight: Insight, proposal: str) -> None:
+        super().__init__(project, EVALUATE_DRAFT, source=insight.text, proposal=proposal)
+
+
+class RevisionReviewTask(_EditorialReviewTask):
+    def __init__(self, project: Project, section: Section, annotation: Annotation, proposal: str) -> None:
+        super().__init__(
+            project, EVALUATE_REVISION, title=section.title, original=section.content,
+            source=annotation.content, proposal=proposal,
+        )
 
 
 class Processor:
@@ -113,8 +154,9 @@ class Processor:
         )
 
         # 3. EVALUATE
-        result = await self._consensus.run(task=None, backends=None)
-        if result.verdict == Verdict.REJECT:
+        task = DraftReviewTask(project, insight, draft_resp.text)
+        result = await self._consensus.run(task=task, backends=None)
+        if result.verdict != Verdict.ACCEPT:
             new_d = insight.dispute_count + 1
             status = InsightStatus.SHELVED if new_d >= self._max_disputes() else InsightStatus.DISPUTED
             return {"dispute_count": new_d, "status": status}
@@ -221,7 +263,8 @@ class Processor:
         if section.id in protected:
             return
 
-        result = await self._consensus.run(task=None, backends=None)
+        task = RevisionReviewTask(project, section, annotation, revision_resp.text)
+        result = await self._consensus.run(task=task, backends=None)
         now = datetime.now(timezone.utc)
 
         async with self._store.transaction():

@@ -498,3 +498,48 @@ class TestParsing:
         result = parse_review_response(text, ["rigor"])
         assert result.is_valid is True
         assert result.scores["rigor"] == pytest.approx(3.0)
+
+
+def test_plain_json_review_reasoning():
+    result = parse_review_response(
+        '{"verdict":"Approve","reasoning":"I cannot find a flaw.",'
+        '"scores":{"rigor":"0.75","other":"bad"}}', ["rigor"],
+    )
+    assert result.is_valid
+    assert result.verdict == Verdict.ACCEPT
+    assert result.reasoning == "I cannot find a flaw."
+    assert result.scores == {"rigor": 0.75}
+
+
+@pytest.mark.parametrize("text", [
+    '{"reasoning":"Verdict: accept now"}',
+    '{"verdict":"unknown","reasoning":"Verdict: accept now"}',
+    '{"verdict":"accept",\nVerdict: accept',
+    '```json\n{bad}\n```\nDecision: approve',
+    '["Verdict: accept now"]', '"Verdict: accept now"', 'null',
+    '```json\n[]\n```', '{"verdict":"accept"} trailing',
+    'I cannot review.\nVerdict: accept',
+    'Reasoning: Verdict: accept is misleading',
+    'Verdict: accept\nrigor: NaN', 'Verdict: accept\nrigor: 1e999',
+    'Verdict: accept\nrigor: 2bad',
+])
+def test_invalid_review(text):
+    result = parse_review_response(text, ["rigor"])
+    assert not result.is_valid and result.verdict is None
+
+
+@pytest.mark.parametrize("score", ['"oops"', 'true', 'null', '[]', '{}', 'NaN', 'Infinity', '1e999'])
+def test_invalid_requested_score(score):
+    text = '{"verdict":"accept","scores":{"rigor":' + score + '}}'
+    assert not parse_review_response(text, ["rigor"]).is_valid
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('Here:\n```json\n{"verdict":"discard","reasoning":"I am sorry"}\n```', Verdict.REJECT),
+    ('{"verdict":"UNSURE"}', Verdict.UNCERTAIN),
+    ('Decision - bless', Verdict.ACCEPT),
+    ('Rating: ?', Verdict.UNCERTAIN),
+])
+def test_review_formats(text, expected):
+    result = parse_review_response(text, [])
+    assert result.is_valid and result.verdict == expected

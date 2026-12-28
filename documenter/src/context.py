@@ -6,6 +6,7 @@ Also defines canonicalize() for concept name normalization.
 from __future__ import annotations
 
 import re
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from shared.errors import StoreError
@@ -51,12 +52,20 @@ class ContextBuilder:
     def _max_tokens(self) -> int:
         return self._config.get("documenter.context.max_tokens", 8000)
 
-    def estimate_tokens(self, text: str) -> int:
-        """Estimate token count. Fallback: len(text) // 4."""
+    @cached_property
+    def _encoding(self):
         try:
             import tiktoken
-            enc = tiktoken.get_encoding("cl100k_base")
-            return len(enc.encode(text))
+            return tiktoken.get_encoding("cl100k_base")
+        except Exception:
+            return None
+
+    def estimate_tokens(self, text: str) -> int:
+        """Estimate token count. Fallback: len(text) // 4."""
+        if self._encoding is None:
+            return len(text) // 4
+        try:
+            return len(self._encoding.encode(text))
         except Exception:
             return len(text) // 4
 

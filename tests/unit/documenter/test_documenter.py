@@ -1777,3 +1777,149 @@ async def test_processor_annotation_ownership_and_atomic_revalidation(tmp_path, 
         assert (await store.get_annotation("ann-h")).attempt_count == 0
     finally:
         await store.close()
+
+
+async def test_uncertain_draft_is_not_saved(incorporation):
+    store, project, processor, _, consensus = incorporation
+    insight = _insight()
+    await store.create_insight(insight)
+    consensus.run.return_value = _make_consensus(Verdict.UNCERTAIN)
+    await processor.incorporate_insight(insight, project)
+    assert await store.list_sections(project.id) == []
+    assert await store.list_concepts(project.id) == []
+
+
+async def test_documenter_supplies_review_tasks(incorporation):
+    from shared.models import ConsensusTaskInterface
+
+    store, project, processor, _, consensus = incorporation
+    insight = _insight()
+    await store.create_insight(insight)
+    await processor.incorporate_insight(insight, project)
+    section, = await store.list_sections(project.id)
+    annotation = _annotation(section_id=section.id)
+    await store.create_annotation(annotation)
+    await processor.address_annotation(annotation, project)
+    draft, revision = [call.kwargs["task"] for call in consensus.run.await_args_list]
+    assert draft is not None and revision is not None
+    for task, name in [(draft, "DraftReviewTask"), (revision, "RevisionReviewTask")]:
+        assert isinstance(task, ConsensusTaskInterface)
+        assert type(task).__name__ == name
+        assert task.get_evaluation_criteria() == project.evaluation_criteria
+        assert task.parse_response('{"verdict":"accept","scores":{"rigor":1,"extra":2}}').scores == {"rigor": 1}
+
+
+def test_tokenizer_failure_is_cached():
+    from documenter.src.context import ContextBuilder
+
+    with patch("tiktoken.get_encoding", side_effect=OSError("offline")) as load:
+        builder = ContextBuilder(MagicMock(), MagicMock())
+        load.assert_not_called()
+        for text in ["abc", "0123456789", ""]:
+            assert builder.estimate_tokens(text) == len(text) // 4
+        load.assert_called_once_with("cl100k_base")
+        assert ContextBuilder(MagicMock(), MagicMock()).estimate_tokens("abcd") == 1
+        assert load.call_count == 2
+
+
+def test_tokenizer_success_is_cached():
+    from documenter.src.context import ContextBuilder
+
+    with patch("tiktoken.get_encoding") as load:
+        load.return_value.encode.side_effect = [[1, 2], ValueError(), [3]]
+        builder = ContextBuilder(MagicMock(), MagicMock())
+        load.assert_not_called()
+        assert [builder.estimate_tokens("abc") for _ in range(3)] == [2, 0, 1]
+        load.assert_called_once_with("cl100k_base")
+
+
+@pytest.mark.parametrize("revision", [False, True])
+@pytest.mark.parametrize(("vote", "count"), [
+    ("accept", 0), ("reject", 0), ("reject", 2),
+    ("uncertain", 0), ("uncertain", 2), ("invalid", 0),
+])
+async def test_editorial_consensus(incorporation, revision, vote, count):
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.errors import InsufficientResponsesError
+    from shared.models import ConsensusConfig
+
+    store, project, processor, writer, _ = incorporation
+    project = replace(project, evaluation_criteria=[
+        EvaluationCriterion("precision", "Check every claim", 0.65),
+        EvaluationCriterion("style", "Check readability", 0.35),
+    ])
+    proposal = "# Candidate\n  {exact text}\n" + "detail " * 5000 + "end.  \n"
+    writer.send.return_value = _make_llm_response(proposal)
+    reviewers = _mock_llm()
+    processor._consensus = ConsensusEngine(reviewers, ConsensusConfig(
+        backends=["one", "two"], max_rounds=2, max_retries_per_backend=0,
+    ))
+    first = '{"verdict":"accept","reasoning":"Check premise A"}'
+    second = '{"verdict":"reject","reasoning":"Check premise B"}'
+    final = '{"verdict":"' + vote + '","scores":{"precision":0.8},"reasoning":"I cannot add more"}'
+    reviewers.send.side_effect = [
+        _make_llm_response(reply) for reply in
+        ([first, '{"reasoning":"Verdict: accept now"}'] if vote == "invalid"
+         else [first, second, final, final])
+    ]
+    if revision:
+        section = _section(title="Original title", content="prior " * 6000 + "original end")
+        await store.create_section(section)
+        annotation = _annotation(section_id=section.id, attempt_count=count)
+        await store.create_annotation(annotation)
+        source = annotation.content
+        action = processor.address_annotation(annotation, project)
+    else:
+        insight = _insight(dispute_count=count)
+        await store.create_insight(insight)
+        source = insight.text
+        action = processor.incorporate_insight(insight, project)
+
+    if vote == "invalid":
+        with pytest.raises(InsufficientResponsesError):
+            await action
+    else:
+        await action
+
+    reviews = reviewers.send.await_args_list
+    assert [call.args[0] for call in reviews] == ["one", "two"] * (1 if vote == "invalid" else 2)
+    for index, call in enumerate(reviews):
+        prompt = call.args[1]
+        for part in [proposal, source, project.goal, "accept", "reject", "uncertain",
+                     "JSON", "scores", "reasoning"]:
+            assert part in prompt
+        for criterion in project.evaluation_criteria:
+            assert criterion.name in prompt and criterion.description in prompt
+            assert str(criterion.weight) in prompt
+        if revision:
+            assert section.title in prompt and section.content in prompt
+        if index >= 2:
+            assert "Check premise A" in prompt and "Check premise B" in prompt
+
+    if revision:
+        saved = await store.get_section(section.id)
+        current = await store.get_annotation(annotation.id)
+        assert current.attempt_count == count + (vote != "invalid")
+        if vote == "accept":
+            assert saved.content == proposal
+            assert current.status == AnnotationStatus.RESOLVED
+        else:
+            assert saved == section
+            if vote == "invalid":
+                assert current == annotation
+            else:
+                assert current.status == (AnnotationStatus.NEEDS_HUMAN_REVIEW if count == 2
+                                          else AnnotationStatus.ATTEMPTED)
+    else:
+        current = await store.get_insight(insight.id)
+        if vote == "accept":
+            saved, = await store.list_sections(project.id)
+            assert saved.content == proposal
+            assert current.incorporated_in_section == saved.id
+        else:
+            await _assert_no_document(store, project)
+            if vote == "invalid":
+                assert current == insight
+            else:
+                assert current.dispute_count == count + 1
+                assert current.status == (InsightStatus.SHELVED if count == 2 else InsightStatus.DISPUTED)
