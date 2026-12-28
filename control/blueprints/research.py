@@ -32,6 +32,12 @@ def list_findings():
 
     store = get_store()
     findings = run_async(store.list_findings(project_id))
+    findings.sort(
+        key=lambda f: (
+            0 if f.finding_type == "autopilot_discovery" else (1 if f.finding_type in ("established_theorem", "obstruction", "resonance_card") else 2),
+            -f.created_at.timestamp(),
+        )
+    )
     return ok([serialize(f) for f in findings])
 
 
@@ -46,6 +52,12 @@ def list_sources():
 
     store = get_store()
     sources = run_async(store.list_sources(project_id))
+    sources.sort(
+        key=lambda s: (
+            0 if s.url.startswith(("http://", "https://")) else (1 if s.url.startswith("resonance://") or "#" in s.url else 2),
+            -s.created_at.timestamp(),
+        )
+    )
     return ok([serialize(s) for s in sources])
 
 
@@ -98,23 +110,50 @@ def knowledge_graph():
     if not isinstance(store, StateStore):
         return ok({"nodes": [], "edges": [], "bridges": []})
 
-    config = get_config()
-    orch = Orchestrator(store=store, event_bus=EventBus(store=store), config=config)
-    run_async(orch.sync_knowledge_graph(project_id))
-
     kg = KnowledgeGraph(store)
     run_async(kg.ensure_schema())
     raw_nodes = kg.list_nodes(project_id)
+    if not raw_nodes or request.args.get("resync") == "1":
+        config = get_config()
+        orch = Orchestrator(store=store, event_bus=EventBus(store=store), config=config)
+        run_async(orch.sync_knowledge_graph(project_id))
+        kg = KnowledgeGraph(store)
+        run_async(kg.ensure_schema())
+        raw_nodes = kg.list_nodes(project_id)
 
     nodes_out = []
     edges_out = []
-    total = max(1, len(raw_nodes))
-    for idx, n in enumerate(raw_nodes):
-        rep = kg.compute_fruitfulness(project_id, n.id)
-        angle = (2.0 * math.pi * idx) / total
-        radius = 120.0 if n.kind.value in ("axiom", "definition", "structural_motif") else (220.0 if n.verified else 300.0)
-        x = round(420.0 + radius * math.cos(angle), 1)
-        y = round(290.0 + radius * math.sin(angle), 1)
+    # Group into concentric rings by structural role so the Living Map is clean and legible
+    ring_buckets: dict[int, list] = {0: [], 1: [], 2: [], 3: []}
+    for n in raw_nodes:
+        kv = n.kind.value
+        if kv in ("structural_motif", "axiom", "definition"):
+            ring_buckets[0].append(n)
+        elif kv in ("theorem", "section") or (n.verified and kv != "source_passage"):
+            ring_buckets[1].append(n)
+        elif kv in ("obstruction", "conjecture", "experiment", "seed"):
+            ring_buckets[2].append(n)
+        else:
+            ring_buckets[3].append(n)
+
+    ring_radii = {0: 85.0, 1: 168.0, 2: 245.0, 3: 305.0}
+    coords: dict[str, tuple[float, float]] = {}
+    for ring_idx, bucket in ring_buckets.items():
+        b_len = max(1, len(bucket))
+        rad = ring_radii[ring_idx]
+        phase = ring_idx * 0.37
+        for i, n in enumerate(bucket):
+            ang = phase + (2.0 * math.pi * i) / b_len
+            coords[n.id] = (round(420.0 + rad * math.cos(ang), 1), round(290.0 + rad * math.sin(ang), 1))
+
+    for n in raw_nodes:
+        # Compute full fruitfulness only for structural math nodes (skip 220+ raw corpus passage leaves)
+        if n.kind.value != "source_passage":
+            rep = kg.compute_fruitfulness(project_id, n.id)
+            f_score, f_comp, f_unif, f_debt = round(rep.score, 4), round(rep.compression, 4), round(rep.unification, 4), round(rep.debt, 2)
+        else:
+            f_score, f_comp, f_unif, f_debt = 0.0, 0.0, 0.0, 0.0
+        x, y = coords.get(n.id, (420.0, 290.0))
         cooled_epitaph = n.metadata.get("epitaph") or (
             n.metadata.get("notes", "") if "Cooled" in str(n.metadata.get("notes", "")) else ""
         )
@@ -124,10 +163,10 @@ def knowledge_graph():
             "title": n.title,
             "domain": n.domain or "foundations",
             "verified": n.verified,
-            "fruitfulness": round(rep.score, 4),
-            "compression": round(rep.compression, 4),
-            "unification": round(rep.unification, 4),
-            "debt": round(rep.debt, 2),
+            "fruitfulness": f_score,
+            "compression": f_comp,
+            "unification": f_unif,
+            "debt": f_debt,
             "cooled": bool(cooled_epitaph),
             "epitaph": cooled_epitaph,
             "x": x,

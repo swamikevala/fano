@@ -6,17 +6,24 @@
   <title>The Living Map — Fano v3</title>
   {% include "_mathjax_head.html" %}
   <style>
-    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
-    body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
-    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); }
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; --purple: #bc8cff; --blue: #58a6ff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; max-width: 100vw; overflow-x: hidden; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); }
     nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
-    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 0.93rem; }
     nav .links a.active, nav .links a:hover { color: var(--gold); }
-    .layout { display: grid; grid-template-columns: 1fr 340px; gap: 18px; max-width: 1280px; margin: 20px auto; padding: 0 20px; }
-    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
-    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
-    svg { width: 100%; height: 580px; background: #0c0f16; border-radius: 8px; border: 1px solid var(--border); }
-    .legend { font-size: 0.85rem; color: var(--muted); margin-bottom: 10px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; max-width: 1320px; margin: 20px auto; padding: 0 20px 50px; }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; overflow-wrap: anywhere; }
+    svg { width: 100%; height: 600px; background: radial-gradient(circle at center, #141a28 0%, #0b0e15 75%); border-radius: 8px; border: 1px solid var(--border); cursor: grab; user-select: none; }
+    svg:active { cursor: grabbing; }
+    .legend { font-size: 0.84rem; color: var(--muted); margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+    .filter-btn { background: #121620; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 0.8rem; cursor: pointer; }
+    .filter-btn.active, .filter-btn:hover { border-color: var(--gold); color: var(--gold); background: rgba(228,184,96,0.1); }
+    .search-inp { background: #10141d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 0.82rem; min-width: 180px; }
   </style>
 </head>
 <body>
@@ -28,74 +35,168 @@
       <a href="/wiki">Living Wiki</a>
       <a class="active" href="/map">Living Map</a>
       <a href="/steer">Steer</a>
-      <a href="/document">Full Document</a>
+      <a href="/document">Book View</a>
+      <a href="/dashboard">Dashboard</a>
       <a href="/docs">Guide &amp; Docs</a>
     </div>
   </nav>
   <div class="layout">
     <div class="panel">
-      <h2 style="margin-top:0;">The Living KnowledgeGraph</h2>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+        <h2 style="margin:0;">The Living KnowledgeGraph</h2>
+        <span id="graphStats" style="font-size:0.82rem; color:var(--muted);">Loading graph...</span>
+      </div>
       <div class="legend">
-        <strong>Solid lines:</strong> verified proof/evidence dependencies ·
-        <strong>Dotted lines:</strong> contemplative resonance bridges &amp; lineage ·
-        <strong>Click any node</strong> to inspect fruitfulness &amp; <em>"What disappears if removed?"</em> ablation.
+        <span><span class="dot" style="background:#e4b860"></span>Motifs &amp; Chapters</span>
+        <span><span class="dot" style="background:#56c7b9"></span>Verified Theorems</span>
+        <span><span class="dot" style="background:#58a6ff"></span>Active Seeds &amp; Conjectures</span>
+        <span><span class="dot" style="background:#e06c75"></span>Obstruction Walls</span>
+        <span><strong>Solid:</strong> proof support · <strong>Dotted:</strong> contemplative resonance</span>
+      </div>
+      <div class="toolbar">
+        <button class="filter-btn active" onclick="setFilter('core', this)">Core Math &amp; Resonances</button>
+        <button class="filter-btn" onclick="setFilter('theorems', this)">Verified Theorems</button>
+        <button class="filter-btn" onclick="setFilter('resonance', this)">Resonance Bridges</button>
+        <button class="filter-btn" onclick="setFilter('obstructions', this)">Obstructions</button>
+        <button class="filter-btn" onclick="setFilter('all', this)">All Nodes (+Corpus)</button>
+        <input class="search-inp" id="nodeSearch" type="text" placeholder="Highlight keyword (e.g. triad, Fano, Shruti)..." oninput="renderSvg()">
+        <button class="filter-btn" onclick="resetZoom()">Reset Zoom</button>
       </div>
       <svg id="graphSvg" viewBox="0 0 840 580"></svg>
     </div>
     <div class="panel">
       <h3 style="margin-top:0;">Node &amp; Ablation Inspector</h3>
-      <div id="inspector" style="color:var(--muted); font-size:0.93rem;">
-        Select any node on the map to inspect its intrinsic verified compression, cross-domain unification, and downstream proof dependents.
+      <div id="inspector" style="color:var(--muted); font-size:0.92rem; line-height:1.55;">
+        Click any node on the map to inspect its mathematical statement, intrinsic compression score, cross-domain unification, and <em>"What breaks if removed?"</em> ablation impact.
       </div>
       <hr style="border-color:var(--border); margin:18px 0;">
-      <h4>2-Hop Cross-Domain Resonance Bridges</h4>
-      <div id="bridgesBox" style="font-size:0.88rem; color:var(--muted);">Loading...</div>
+      <h4 style="margin:0 0 10px 0;">2-Hop Cross-Domain Resonance Bridges</h4>
+      <div id="bridgesBox" style="font-size:0.86rem; color:var(--muted); max-height:280px; overflow-y:auto;">Loading...</div>
     </div>
   </div>
   <script>
     const PROJECT_ID = "{{ project.id if project else '' }}";
-    async function loadGraph() {
-      if (!PROJECT_ID) return;
-      const r = await fetch(`/api/research/graph?project_id=${encodeURIComponent(PROJECT_ID)}`);
-      const j = await r.json();
-      if (!j.ok) return;
+    let RAW_GRAPH = { nodes: [], edges: [], bridges: [] };
+    let GRAPH_NODES_BY_ID = {};
+    let ACTIVE_FILTER = 'core';
+    let SELECTED_ID = null;
+    let VB = { x: 0, y: 0, w: 840, h: 580 };
+    let dragging = false, dragStart = { x: 0, y: 0 };
+
+    function setFilter(mode, btn) {
+      ACTIVE_FILTER = mode;
+      document.querySelectorAll('.filter-btn').forEach(b => { if (b.textContent !== 'Reset Zoom') b.classList.remove('active'); });
+      if (btn) btn.classList.add('active');
+      renderSvg();
+    }
+
+    function resetZoom() {
+      VB = { x: 0, y: 0, w: 840, h: 580 };
+      document.getElementById('graphSvg').setAttribute('viewBox', `${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
+    }
+
+    function visibleNode(n, connectedIds) {
+      if (ACTIVE_FILTER === 'all') return true;
+      if (ACTIVE_FILTER === 'core') return n.kind !== 'source_passage' || connectedIds.has(n.id);
+      if (ACTIVE_FILTER === 'theorems') return n.kind === 'theorem' || n.kind === 'section' || (n.verified && n.kind !== 'source_passage');
+      if (ACTIVE_FILTER === 'resonance') return n.kind === 'structural_motif' || connectedIds.has(n.id);
+      if (ACTIVE_FILTER === 'obstructions') return n.kind === 'obstruction' || connectedIds.has(n.id);
+      return true;
+    }
+
+    function renderSvg() {
       const svg = document.getElementById('graphSvg');
-      const byId = Object.fromEntries(j.data.nodes.map(n => [n.id, n]));
-      GRAPH_NODES_BY_ID = byId;
+      const query = (document.getElementById('nodeSearch').value || '').trim().toLowerCase();
+      const edgeConnected = new Set();
+      for (const e of RAW_GRAPH.edges) {
+        if (ACTIVE_FILTER === 'resonance' && e.kind !== 'resonance_bridge') continue;
+        edgeConnected.add(e.source_id);
+        edgeConnected.add(e.target_id);
+      }
+
+      const visNodes = RAW_GRAPH.nodes.filter(n => visibleNode(n, edgeConnected));
+      const visSet = new Set(visNodes.map(n => n.id));
+      const visEdges = RAW_GRAPH.edges.filter(e => visSet.has(e.source_id) && visSet.has(e.target_id));
+
+      document.getElementById('graphStats').textContent =
+        `Showing ${visNodes.length} of ${RAW_GRAPH.nodes.length} nodes · ${visEdges.length} connections · ${RAW_GRAPH.bridges.length} cross-domain bridges`;
+
       let html = '';
-      for (const e of j.data.edges) {
-        const s = byId[e.source_id], t = byId[e.target_id];
+      // Subtle concentric guide rings
+      for (const r of [85, 168, 245, 305]) {
+        html += `<circle cx="420" cy="290" r="${r}" fill="none" stroke="#1e2636" stroke-width="0.8" stroke-dasharray="2,4"/>`;
+      }
+      for (const e of visEdges) {
+        const s = GRAPH_NODES_BY_ID[e.source_id], t = GRAPH_NODES_BY_ID[e.target_id];
         if (!s || !t) continue;
+        const isSel = SELECTED_ID && (e.source_id === SELECTED_ID || e.target_id === SELECTED_ID);
         const dash = e.solid ? '' : 'stroke-dasharray="4,4"';
         const col = e.solid ? '#56c7b9' : '#e4b860';
-        html += `<line x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" stroke="${col}" stroke-opacity="0.45" stroke-width="${e.solid ? 1.8 : 1.2}" ${dash} />`;
+        const op = isSel ? 0.95 : 0.38;
+        const sw = isSel ? 2.4 : (e.solid ? 1.5 : 1.15);
+        html += `<line x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" stroke="${col}" stroke-opacity="${op}" stroke-width="${sw}" ${dash} />`;
       }
-      for (const n of j.data.nodes) {
-        const fill = n.kind === 'obstruction' ? '#e06c75' : (n.verified ? '#56c7b9' : (n.kind === 'structural_motif' ? '#e4b860' : '#6c7a96'));
-        const rad = Math.min(16, 6 + Math.max(0, n.fruitfulness) * 2.5);
-        const op = n.cooled ? 0.35 : 0.95;
-        const safeTitle = n.title.replace(/"/g, '&quot;').slice(0, 32);
+      for (const n of visNodes) {
+        const match = query && (n.title.toLowerCase().includes(query) || n.domain.toLowerCase().includes(query));
+        let fill = '#58a6ff';
+        if (n.kind === 'obstruction') fill = '#e06c75';
+        else if (n.kind === 'structural_motif' || n.kind === 'section') fill = '#e4b860';
+        else if (n.verified && n.kind !== 'source_passage') fill = '#56c7b9';
+        else if (n.kind === 'source_passage') fill = '#636e88';
+
+        const rad = (n.id === SELECTED_ID ? 11 : (match ? 10 : Math.min(13, 5.5 + Math.max(0, n.fruitfulness) * 2.2)));
+        const op = query ? (match ? 1.0 : 0.22) : (n.cooled ? 0.35 : 0.92);
+        const stroke = (n.id === SELECTED_ID || match) ? '#ffffff' : '#0f1219';
+        const safeTitle = (n.title || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
         html += `<g style="cursor:pointer" onclick="inspectNode('${n.id}')">
-          <circle cx="${n.x}" cy="${n.y}" r="${rad}" fill="${fill}" fill-opacity="${op}" stroke="#0f1219" stroke-width="1.5"><title>${safeTitle}</title></circle>
-        </g>`;
+          <circle cx="${n.x}" cy="${n.y}" r="${rad}" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${(n.id === SELECTED_ID || match) ? 2.2 : 1.2}">
+            <title>[${n.kind}] ${safeTitle}</title>
+          </circle>`;
+        if (n.kind === 'structural_motif' || n.kind === 'section' || match || n.id === SELECTED_ID) {
+          const shortLbl = safeTitle.slice(0, 26) + (safeTitle.length > 26 ? '…' : '');
+          html += `<text x="${n.x + rad + 4}" y="${n.y + 3}" fill="#cfd8e8" font-size="9.5" pointer-events="none">${shortLbl}</text>`;
+        }
+        html += `</g>`;
       }
       svg.innerHTML = html;
-      document.getElementById('bridgesBox').innerHTML = j.data.bridges.length
-        ? j.data.bridges.map(b => `<div style="margin-bottom:8px;">• <strong>${window.formatMathInlineJs(b.motif)}</strong>: ${window.formatMathInlineJs(b.left)} ↔ ${window.formatMathInlineJs(b.right)}</div>`).join('')
-        : 'No 2-hop cross-domain motif bridges yet.';
-      window.typesetMath(document.getElementById('bridgesBox'));
     }
-    let GRAPH_NODES_BY_ID = {};
+
+    async function loadGraph() {
+      if (!PROJECT_ID) return;
+      try {
+        const r = await fetch(`/api/research/graph?project_id=${encodeURIComponent(PROJECT_ID)}`);
+        const j = await r.json();
+        if (!j.ok) {
+          document.getElementById('graphStats').textContent = j.error || 'Failed to load graph';
+          return;
+        }
+        RAW_GRAPH = j.data;
+        GRAPH_NODES_BY_ID = Object.fromEntries(j.data.nodes.map(n => [n.id, n]));
+        renderSvg();
+        document.getElementById('bridgesBox').innerHTML = j.data.bridges.length
+          ? j.data.bridges.map(b => `<div style="margin-bottom:9px; line-height:1.45;">• <strong style="color:#e4b860">${window.formatMathInlineJs(b.motif)}</strong>:<br><span style="color:#cfd8e8">${window.formatMathInlineJs(b.left)}</span> ↔ <span style="color:#56c7b9">${window.formatMathInlineJs(b.right)}</span></div>`).join('')
+          : 'No 2-hop cross-domain motif bridges yet.';
+        window.typesetMath(document.getElementById('bridgesBox'));
+      } catch (err) {
+        document.getElementById('graphStats').textContent = 'Connection error loading graph';
+      }
+    }
+
     async function inspectNode(nid) {
+      SELECTED_ID = nid;
+      renderSvg();
       const r = await fetch(`/api/research/ablation/${encodeURIComponent(nid)}?project_id=${encodeURIComponent(PROJECT_ID)}`);
       const j = await r.json();
       if (!j.ok) return;
       const f = j.data.fruitfulness, a = j.data.ablation;
       const nObj = GRAPH_NODES_BY_ID[nid];
-      const titleHtml = nObj ? `<div style="margin:6px 0 10px 0; color:#f6f8fc; line-height:1.5;">${window.formatMathInlineJs(nObj.title)}</div>` : '';
+      const titleHtml = nObj ? `<div style="margin:8px 0 12px 0; padding:10px 12px; background:#11151e; border-left:3px solid #e4b860; border-radius:5px; color:#f6f8fc; line-height:1.5;">${window.formatMathInlineJs(nObj.title)}</div>` : '';
       const inspEl = document.getElementById('inspector');
       inspEl.innerHTML = `
-        <div style="color:#e8ecf4"><strong>Node:</strong> <code>${nid}</code></div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="color:#e8ecf4"><strong>Kind:</strong> <code>${nObj ? nObj.kind : ''}</code></span>
+          <a href="/wiki" style="color:#e4b860; font-size:0.84rem; text-decoration:none; font-weight:600;">Explore in Wiki →</a>
+        </div>
         ${titleHtml}
         <div><strong>Fruitfulness Score:</strong> ${f.score.toFixed(3)}</div>
         <div><strong>Verified Compression ($C$):</strong> ${f.compression.toFixed(3)}</div>
@@ -110,6 +211,30 @@
         </div>`;
       window.typesetMath(inspEl);
     }
+
+    // Zoom & pan on SVG
+    const svgEl = document.getElementById('graphSvg');
+    svgEl.addEventListener('wheel', ev => {
+      ev.preventDefault();
+      const factor = ev.deltaY > 0 ? 1.12 : 0.89;
+      const nw = Math.max(220, Math.min(1800, VB.w * factor));
+      const nh = Math.max(150, Math.min(1300, VB.h * factor));
+      VB.x += (VB.w - nw) / 2;
+      VB.y += (VB.h - nh) / 2;
+      VB.w = nw; VB.h = nh;
+      svgEl.setAttribute('viewBox', `${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
+    }, { passive: false });
+    svgEl.addEventListener('mousedown', ev => { dragging = true; dragStart = { x: ev.clientX, y: ev.clientY }; });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mousemove', ev => {
+      if (!dragging) return;
+      const rect = svgEl.getBoundingClientRect();
+      VB.x -= (ev.clientX - dragStart.x) * (VB.w / Math.max(1, rect.width));
+      VB.y -= (ev.clientY - dragStart.y) * (VB.h / Math.max(1, rect.height));
+      dragStart = { x: ev.clientX, y: ev.clientY };
+      svgEl.setAttribute('viewBox', `${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
+    });
+
     loadGraph();
   </script>
 </body>

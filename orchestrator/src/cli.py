@@ -31,6 +31,7 @@ from orchestrator.src.touchstone import TouchstoneLadder
 from researcher.src.engine import ResearcherEngine
 from shared.config import Config
 from shared.events import EventBus
+from shared.graph import KnowledgeGraph
 from shared.models import (
     Confidence,
     ConsensusConfig,
@@ -227,8 +228,14 @@ async def bootstrap_project(
     if manifest_path and manifest_path.exists():
         manifest_counts = await harvest_manifest_into_store(store, proj.id, manifest_path)
 
-    orch = Orchestrator(store=store, event_bus=EventBus(store=store), config=config)
-    graph_stats = await orch.sync_knowledge_graph(proj.id)
+    kg_check = KnowledgeGraph(store)
+    await kg_check.ensure_schema()
+    existing_nodes = kg_check.list_nodes(proj.id)
+    if not existing_nodes:
+        orch = Orchestrator(store=store, event_bus=EventBus(store=store), config=config)
+        graph_stats = await orch.sync_knowledge_graph(proj.id)
+    else:
+        graph_stats = {"nodes": len(existing_nodes), "edges": sum(len(kg_check.get_outgoing_edges(proj.id, n.id)) for n in existing_nodes)}
     return {
         "project_id": proj.id,
         "added_bootstrap_seeds": added_seeds,
@@ -1091,13 +1098,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "ui":
+        from control.async_utils import run_async
         from control.server import create_app
         store = StateStore(db_path)
-        asyncio.run(store.connect())
-        asyncio.run(bootstrap_project(store, config, proj_raw))
+        run_async(store.connect())
+        run_async(bootstrap_project(store, config, proj_raw))
         bus = EventBus(store=store)
         app = create_app(store=store, event_bus=bus, config=config)
-        app.run(host=args.host, port=args.port, debug=False, use_reloader=False, threaded=False)
+        app.run(host=args.host, port=args.port, debug=False, use_reloader=False, threaded=True)
         return 0
 
     return asyncio.run(_async_dispatch(args, root, config, proj_raw))

@@ -68,13 +68,18 @@ async def _pin(url: URL, resolver: Resolver) -> str:
         if (not ip.is_global or ip.is_multicast or ip.is_reserved
                 or (ip.version == 6 and (ip.is_site_local or ip.scope_id is not None))):
             raise ValueError("Source address is not public unicast")
-    return str(addresses[0])
+    preferred = next((ip for ip in addresses if ip.version == 4), addresses[0])
+    return str(preferred)
 
 
 async def _fetch(url: str, pinned_ip: str, max_bytes: int) -> tuple[int, Mapping[str, str], bytes]:
     """Connect only to the validated literal. Keep the original HTTP and TLS identity."""
     target = URL(url)
-    headers = {"Host": target.raw_authority, "Accept-Encoding": "identity"}
+    headers = {
+        "Host": target.raw_authority,
+        "Accept-Encoding": "identity",
+        "User-Agent": "FanoResearchBot/3.0 (+https://github.com/swamikevala/fano; foundational-math-research)",
+    }
     async with aiohttp.ClientSession(
         trust_env=False, auto_decompress=False, timeout=aiohttp.ClientTimeout(total=30),
     ) as session:
