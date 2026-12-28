@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -336,6 +337,31 @@ class TestThreadManager:
         await tm.run_exchange(thread, SAMPLE_PROJECT)
         thread = await store.get_thread(thread.id)
         assert await tm.is_chunk_ready(thread) is True
+
+    async def test_is_chunk_ready_requires_new_exchanges_after_extraction(
+        self, store: StateStore, event_bus: EventBus, mock_llm: AsyncMock, config: Config,
+    ) -> None:
+        from explorer.src.thread_manager import ThreadManager
+
+        seed = make_seed()
+        await store.create_seed(seed)
+        thread = make_thread(seed.id, exchange_count=4)
+        await store.create_thread(thread)
+        for seq in range(1, 5):
+            await store.create_exchange(make_exchange(thread.id, seq, ExchangeRole.EXPLORER))
+        extracted_at = NOW + timedelta(seconds=1)
+        await store.create_insight(replace(make_insight(thread.id), created_at=extracted_at))
+
+        tm = ThreadManager(store, mock_llm, event_bus, config)
+        assert await tm.is_chunk_ready(thread) is False
+        for seq in range(5, 9):
+            await store.create_exchange(replace(
+                make_exchange(thread.id, seq, ExchangeRole.EXPLORER),
+                created_at=extracted_at + timedelta(seconds=seq),
+            ))
+            await store.update_thread(thread.id, exchange_count=seq, last_completed_sequence=seq)
+            thread = await store.get_thread(thread.id)
+            assert await tm.is_chunk_ready(thread) is (seq == 8)
 
     async def test_thread_retirement_max_exchanges(
         self, store: StateStore, event_bus: EventBus, mock_llm: AsyncMock, config: Config,
