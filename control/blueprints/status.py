@@ -10,9 +10,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, g, request
+from flask import Blueprint, current_app, g, request
 
 from control.async_utils import run_async
+from shared.logging import summarize_operational_logs
 from shared.models import ProjectStatus
 
 from .helpers import err, get_config, get_store, ok, ok_list, paginate, publish_event, serialize
@@ -196,3 +197,19 @@ def events():
     limit = max(1, min(request.args.get("limit", 25, type=int), 200))
     page = paginate(rows_newest, offset, limit)
     return ok_list([serialize(e) for e in page], total, offset, limit)
+
+
+@bp.route("/diagnostics", methods=["GET"])
+def diagnostics():
+    """Owner-only operational telemetry & post-deployment RCA summary."""
+    denied = _require_project_owner()
+    if denied:
+        return denied
+    config = get_config()
+    ldir_cfg = current_app.config.get("LOG_DIR")
+    if ldir_cfg:
+        log_dir = Path(ldir_cfg)
+    else:
+        db_p = str(config.get("database.path", ""))
+        log_dir = (Path(db_p).resolve().parent.parent / "logs") if (db_p and db_p != ":memory:") else Path("logs")
+    return ok(summarize_operational_logs(log_dir))

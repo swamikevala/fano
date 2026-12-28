@@ -10,11 +10,14 @@ from __future__ import annotations
 import logging as _logging
 import os
 import sys
+import time
+import traceback
 import warnings
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from flask import Flask, jsonify
-from shared.logging import get_logger
+from flask import Flask, g, jsonify, request
+from shared.logging import append_jsonl_bounded, configure_file_logging, current_git_sha, get_logger
 
 if TYPE_CHECKING:
     from shared.config import Config
@@ -74,6 +77,17 @@ def create_app(
     app.config["event_bus"] = event_bus
     app.config["app_config"] = config
 
+    # Configure structured operational & HTTP request logging when backed by an on-disk DB (or explicit LOG_DIR)
+    db_path_cfg = str(config.get("database.path", "")) if hasattr(config, "get") else ""
+    log_dir: Path | None = None
+    if app.config.get("LOG_DIR"):
+        log_dir = Path(app.config["LOG_DIR"])
+    elif db_path_cfg and db_path_cfg != ":memory:":
+        log_dir = Path(db_path_cfg).resolve().parent.parent / "logs"
+    if log_dir is not None:
+        app.config["LOG_DIR"] = str(log_dir)
+        configure_file_logging(log_dir, service="ui")
+
     # Register MathOverflow-grade MathJax + Markdown Jinja2 filters
     from control.math_render import math_truncate, render_math_inline, render_math_markdown
     app.jinja_env.filters["math_md"] = render_math_markdown
@@ -110,15 +124,50 @@ def create_app(
     # Register UI page routes
     app.register_blueprint(ui_bp)
 
-    # Auth middleware — enforce login on all routes except /login and /static
+    # Auth + request-timing middleware
     @app.before_request
     def enforce_auth():
-        from flask import request
+        g._req_started_at = time.perf_counter()
         skip_prefixes = ("/login", "/static")
         if any(request.path.startswith(p) for p in skip_prefixes):
             return None
         from control.blueprints.helpers import require_auth
         return require_auth()
+
+    @app.after_request
+    def record_http_telemetry(response):
+        ldir = app.config.get("LOG_DIR")
+        if ldir and not request.path.startswith("/static"):
+            started = getattr(g, "_req_started_at", None)
+            dur_ms = round((time.perf_counter() - started) * 1000.0, 2) if started else 0.0
+            resp_bytes = response.calculate_content_length() or 0
+            slow = dur_ms >= 500.0
+            oversized = resp_bytes >= 250_000
+            rec = {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "git_sha": current_git_sha(),
+                "method": request.method,
+                "path": request.path,
+                "query": request.query_string.decode("utf-8", errors="replace")[:240],
+                "status": response.status_code,
+                "duration_ms": dur_ms,
+                "response_bytes": resp_bytes,
+                "slow_warning": slow,
+                "oversized_warning": oversized,
+            }
+            err_tb = getattr(g, "_unhandled_traceback", None)
+            if err_tb:
+                rec["traceback"] = err_tb
+            append_jsonl_bounded(Path(ldir) / "http_requests.jsonl", rec)
+            if slow or oversized or response.status_code >= 500:
+                logger.warning(
+                    "control.http.anomaly",
+                    path=request.path,
+                    status=response.status_code,
+                    duration_ms=dur_ms,
+                    response_bytes=resp_bytes,
+                )
+        return response
 
     # Global error handler for unhandled exceptions
     @app.errorhandler(404)
@@ -127,6 +176,9 @@ def create_app(
 
     @app.errorhandler(500)
     def internal_error(e):
+        tb = traceback.format_exc()[-4000:]
+        g._unhandled_traceback = tb
+        logger.error("control.http.internal_error", path=request.path, error=str(e), traceback=tb)
         return jsonify({"ok": False, "error": "Internal server error", "code": "INTERNAL_ERROR"}), 500
 
     return app

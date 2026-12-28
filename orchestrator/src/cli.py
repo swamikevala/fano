@@ -32,6 +32,12 @@ from researcher.src.engine import ResearcherEngine
 from shared.config import Config
 from shared.events import EventBus
 from shared.graph import KnowledgeGraph
+from shared.logging import (
+    capture_rca_incident,
+    configure_file_logging,
+    get_logger,
+    summarize_operational_logs,
+)
 from shared.models import (
     Confidence,
     ConsensusConfig,
@@ -509,16 +515,22 @@ async def run_reflection(
         for s in retired_seed_objs[-3:]
     ) or "(no cooled lineages yet)"
 
+    op_logs = summarize_operational_logs(root / "logs", root=root)
+
     prompt = (
         f"Fano v3 Autonomous Meta-Reflection Check for project '{project.name}'.\n"
         f"Sections written: {len(sections)} | Verified insights: {attested_cnt} | Disputed/Counterexamples: {disputed_cnt} | "
         f"Active seeds: {len(seeds) - retired_seeds} | Cooled/Retired seeds: {retired_seeds} | "
         f"Touchstone horizon score: {touchstone.get('overall_horizon_score', 0.0)}\n"
+        f"Operational Log Health (git {op_logs['git_sha']}): healthy={op_logs['healthy']}, "
+        f"http_5xx={op_logs['http']['error_5xx_count']}, slow_reqs={op_logs['http']['slow_request_count']}, "
+        f"oversized_reqs={op_logs['http']['oversized_response_count']}, app_errors={op_logs['telemetry']['error_count']}, "
+        f"rca_incidents={op_logs['incidents_rca']['total_recent']}\n"
         f"Recent Companion-Guide Sections:\n{section_previews}\n"
         f"Recent Cooled/Retired Lineages:\n{cooled_previews}\n"
         f"Open persistent edge-case backlog items: {len([b for b in backlog_items if b.get('status') == 'open'])}\n"
         "Assess in 4 concise bullet points: (1) Companion-Guide clarity & mathematical depth, "
-        "(2) Fruitfulness vs rabbit-hole balance, (3) Recommended parameter or prompt tuning, "
+        "(2) Fruitfulness vs rabbit-hole balance, (3) Operational log health & recommended parameter/code tuning, "
         "(4) Top persistent backlog item to harden next."
     )
 
@@ -573,6 +585,15 @@ async def run_reflection(
         "consensus_reached": consensus_reached,
         "touchstone_score": touchstone.get("overall_horizon_score", 0.0),
         "open_backlog_count": len([b for b in backlog_items if b.get("status") == "open"]),
+        "operational_health": {
+            "git_sha": op_logs["git_sha"],
+            "healthy": op_logs["healthy"],
+            "http_5xx": op_logs["http"]["error_5xx_count"],
+            "slow_requests": op_logs["http"]["slow_request_count"],
+            "oversized_responses": op_logs["http"]["oversized_response_count"],
+            "app_errors": op_logs["telemetry"]["error_count"],
+            "rca_incidents": op_logs["incidents_rca"]["total_recent"],
+        },
         "db_backup": backup_file,
         "auto_deploy": auto_deploy,
         "excerpt": panel_notes[0][:500],
@@ -676,6 +697,26 @@ def check_watchdog(
     restarted_daemon = False
     restarted_ui = False
     fano_cmd = [sys.executable, "-m", "orchestrator.src.cli", "--root", str(root), "--db", str(db_path)]
+    wlog_dir = root / "logs"
+    wlog_dir.mkdir(parents=True, exist_ok=True)
+
+    # Capture pre-restart RCA dossier whenever daemon or UI is unhealthy!
+    incident_reasons: list[str] = []
+    if not pid_ok:
+        incident_reasons.append(f"daemon_pid_not_alive(pid={daemon_pid})")
+    if not hb_ok:
+        incident_reasons.append(f"daemon_heartbeat_stale(age={hb_age})")
+    if log_fatal:
+        incident_reasons.append("daemon_log_contains_critical_or_fatal")
+    if not ui_healthy:
+        incident_reasons.append(f"ui_unreachable_or_5xx(url={ui_url})")
+
+    hb_snapshot = None
+    if hb_path.exists():
+        try:
+            hb_snapshot = json.loads(hb_path.read_text(encoding="utf-8"))
+        except Exception:
+            hb_snapshot = None
 
     if auto_restart and not daemon_healthy:
         if pid_ok and daemon_pid > 0 and spawner is None:
@@ -690,8 +731,20 @@ def check_watchdog(
         launch([*fano_cmd, "ui", "--host", host, "--port", str(port)])
         restarted_ui = True
 
-    wlog_dir = root / "logs"
-    wlog_dir.mkdir(parents=True, exist_ok=True)
+    if incident_reasons:
+        capture_rca_incident(
+            wlog_dir,
+            root,
+            incident_type="watchdog_service_down_or_degraded",
+            reasons=incident_reasons,
+            recovery_action={
+                "auto_restart_enabled": auto_restart,
+                "restarted_daemon": restarted_daemon,
+                "restarted_ui": restarted_ui,
+            },
+            heartbeat=hb_snapshot,
+        )
+
     record = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "status": "healthy" if (daemon_healthy and ui_healthy) else ("restarted" if (restarted_daemon or restarted_ui) else "degraded"),
@@ -921,6 +974,8 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                     print(json.dumps({"started_background": True, "pid": proc.pid, "log": str(log_dir / "daemon.log")}))
                     return 0
 
+                configure_file_logging(root / "logs", service="daemon", root=root)
+                dlog = get_logger("orchestrator", "daemon")
                 try:
                     lock_fh = acquire_daemon_lock(lock_file)
                 except BlockingIOError:
@@ -974,14 +1029,32 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                                 continue
 
                         try:
-                            await orch.run_cycle(heartbeat_path=hb_file)
+                            t0 = time.perf_counter()
+                            cycle_summary = await orch.run_cycle(heartbeat_path=hb_file)
                             cycles += 1
+                            dlog.info(
+                                "daemon.cycle.completed",
+                                cycle=cycles,
+                                duration_sec=round(time.perf_counter() - t0, 2),
+                                actions=cycle_summary,
+                            )
                             if cycles % ts_every == 0:
                                 await ladder.evaluate(projects[0].id)
                             if cycles % refl_every == 0:
                                 refl_client = shared_llm if config.get("llm.transport") == "cli" else None
                                 await run_reflection(store, config, root, llm_client=refl_client, auto_deploy=auto_dep)
                         except Exception as exc:
+                            import traceback as _tb
+                            tb_str = _tb.format_exc()[-4000:]
+                            dlog.error("daemon.cycle.exception", cycle=cycles + 1, error=str(exc), exc_type=type(exc).__name__, traceback=tb_str)
+                            capture_rca_incident(
+                                root / "logs",
+                                root,
+                                incident_type="daemon_cycle_exception",
+                                reasons=[f"{type(exc).__name__}: {exc}"],
+                                recovery_action={"recovered_in_loop": True, "cycle": cycles + 1},
+                                extra={"traceback": tb_str},
+                            )
                             sys.stderr.write(f"[daemon cycle warning] {type(exc).__name__}: {exc}\n")
                             sys.stderr.flush()
                             write_heartbeat(hb_file, {
@@ -1066,6 +1139,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("render", help="Render Companion Guide main.md and Proof Room appendices")
 
+    lp = sub.add_parser("logs", help="Inspect structured operational telemetry & post-deployment RCA incidents")
+    lp.add_argument("logs_action", nargs="?", default="summary", choices=["summary", "rca"])
+
     up = sub.add_parser("ui", help="Run the Fano v3 Web UI on 127.0.0.1:8080")
     up.add_argument("--host", default="127.0.0.1")
     up.add_argument("--port", type=int, default=8080)
@@ -1084,6 +1160,14 @@ def main(argv: list[str] | None = None) -> int:
         rep = run_doctor(root, config)
         print(json.dumps(rep, indent=2))
         return 0 if rep["healthy"] else 1
+
+    if args.cmd == "logs":
+        diag = summarize_operational_logs(root / "logs", root=root)
+        if args.logs_action == "rca":
+            print(json.dumps(diag["incidents_rca"], indent=2))
+        else:
+            print(json.dumps(diag, indent=2))
+        return 0
 
     if args.cmd == "watchdog":
         if args.print_cron:
