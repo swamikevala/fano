@@ -89,7 +89,7 @@ class SearchExecutor:
             source = sources.get(finding.source_id)
             # Never feed extracted evidence or tentative card records back as prior work.
             if not source or finding.related_insight_id or finding.finding_type not in {
-                "theorem", "obstruction", "source_passage",
+                "theorem", "established_theorem", "obstruction", "source_passage",
             }:
                 continue
             title = source.title or source.url

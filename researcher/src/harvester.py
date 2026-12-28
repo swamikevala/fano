@@ -14,8 +14,8 @@ import yaml
 
 from shared.graph import EdgeKind, GraphEdge, GraphNode, KnowledgeGraph, NodeKind
 from shared.models import (
-    Confidence, Finding, Seed, SeedStatus, SeedType, Source, StateStoreInterface,
-    content_hash, generate_id,
+    Confidence, Finding, ResonanceCardRecord, Seed, SeedStatus, SeedType, Source,
+    StateStoreInterface, content_hash, generate_id,
 )
 
 _PRIVATE_NAME = "factorization_brief.md"
@@ -105,7 +105,21 @@ async def record_card(
         json.dumps(record, sort_keys=True, ensure_ascii=False), "resonance_card", "contemplative",
     )
     if created and hasattr(store, "create_resonance_card"):
-        await store.create_resonance_card(dict(record, id=finding.id))
+        await store.create_resonance_card(ResonanceCardRecord(
+            id=finding.id,
+            project_id=project_id,
+            title=str(card.get("title") or citation[:120]),
+            source_citation=citation,
+            domain=str(card.get("domain") or "contemplative"),
+            relational_skeleton=skeleton,
+            mathematical_candidates=list(card.get("mathematical_candidates", [])),
+            discriminating_prediction=str(card.get("discriminating_prediction", "")),
+            kill_condition=str(card.get("kill_condition", "")),
+            status=status,
+            blind_verdict=str(card.get("reason") or status),
+            target_insight_id=card.get("target_insight_id"),
+            created_at=finding.created_at,
+        ))
     if graph is None or status == "refuted":
         return
     passage_id = finding.source_id
