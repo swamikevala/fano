@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>App Feedback &amp; Suggestions — Fano v3</title>
+  {% include "_mathjax_head.html" %}
+  <style>
+    :root { --bg: #0e121a; --card: #161c27; --border: #2c3649; --text: #f1f5fb; --muted: #b8c4d6; --gold: #ecc067; --teal: #5fd1c3; --rose: #ea7881; --blue: #6cb2ff; --purple: #c59bff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--fano-sans); font-size: 16.5px; background: var(--bg); color: var(--text); line-height: 1.72; }
+    nav.topnav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 15px 30px; background: #121722; border-bottom: 1px solid var(--border); }
+    nav.topnav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav.topnav .links a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 0.94rem; font-weight: 500; }
+    nav.topnav .links a.active, nav.topnav .links a:hover { color: var(--gold); }
+    main { max-width: 1020px; margin: 28px auto; padding: 0 24px 80px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px 28px; margin-bottom: 22px; }
+    h1, h2, h3 { margin-top: 0; color: #ffffff; letter-spacing: -0.012em; }
+    label { display: block; font-size: 0.88rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    textarea, input[type="text"], select { width: 100%; background: #0f141e; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 10px 13px; font-family: var(--fano-sans); font-size: 0.97rem; line-height: 1.6; }
+    button.primary { background: var(--gold); color: #12151c; border: none; border-radius: 7px; padding: 10px 20px; font-weight: 700; font-size: 0.95rem; cursor: pointer; font-family: var(--fano-sans); }
+    button.small { background: #212a3b; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 11px; font-size: 0.82rem; cursor: pointer; font-family: var(--fano-sans); }
+    .fb-item { background: #111622; border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; margin-bottom: 14px; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; margin-right: 6px; }
+    .st-open { background: rgba(108,178,255,0.14); color: var(--blue); border: 1px solid rgba(108,178,255,0.4); }
+    .st-planned { background: rgba(236,192,103,0.14); color: var(--gold); border: 1px solid rgba(236,192,103,0.4); }
+    .st-implemented { background: rgba(95,209,195,0.14); color: var(--teal); border: 1px solid rgba(95,209,195,0.4); }
+    .dev-note { margin-top: 10px; padding: 10px 14px; background: rgba(95,209,195,0.08); border-left: 3px solid var(--teal); border-radius: 5px; font-size: 0.92rem; color: #d6e4f5; }
+  </style>
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/morning">FANO v3 · App Feedback &amp; Suggestions</a>
+    <div class="links">
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/wiki">Living Wiki</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/document">Book View</a>
+      <a href="/dashboard">Dashboard</a>
+      <a class="active" href="/feedback">💬 Feedback</a>
+      <a href="/docs">Docs</a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="card">
+      <h1>Share App Feedback &amp; Ideas</h1>
+      <p style="color:var(--muted); margin-top:0;">
+        Notice something confusing in the UI, want a clearer mathematical explanation or diagram, or have an idea to make Fano better?
+        Leave a note below — Fano's autonomous reflection &amp; development loop regularly reviews this board and incorporates suggestions.
+      </p>
+
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+        <div>
+          <label for="fbCategory">Category</label>
+          <select id="fbCategory">
+            <option value="ui_ux">UI &amp; Readability</option>
+            <option value="math_exposition">Math Exposition &amp; Companion Clarity</option>
+            <option value="research_direction">Research &amp; Cross-Domain Ideas</option>
+            <option value="feature_idea">New Feature Suggestion</option>
+            <option value="bug_report">Bug / Issue Report</option>
+          </select>
+        </div>
+        <div>
+          <label for="fbPage">Page / Section (optional)</label>
+          <input id="fbPage" type="text" value="{{ from_page }}" placeholder="e.g. /wiki, /dashboard, Seed Debate view...">
+        </div>
+      </div>
+
+      <div style="margin-bottom: 14px;">
+        <label for="fbContent">Your Feedback or Suggestion</label>
+        <textarea id="fbContent" rows="4" placeholder="Describe what would make the app clearer, faster, or more insightful..."></textarea>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:14px;">
+        <button class="primary" onclick="submitFeedback()">Submit Feedback</button>
+        <span id="fbStatusMsg" style="color:var(--teal); font-size:0.93rem;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+        <h2 style="margin:0;">Submitted Feedback (<span id="fbCount">0</span>)</h2>
+        <div>
+          <button class="small" onclick="loadFeedback('all')">All</button>
+          <button class="small" onclick="loadFeedback('open')">Open</button>
+          <button class="small" onclick="loadFeedback('implemented')">Implemented</button>
+        </div>
+      </div>
+      <div id="fbList" style="color:var(--muted);">Loading feedback...</div>
+    </div>
+  </main>
+
+  <script>
+    const IS_OWNER = {{ 'true' if is_owner else 'false' }};
+    const CURRENT_USER = {{ (g.user.username if g and g.user else '') | tojson }};
+    const CAT_LABELS = {
+      ui_ux: 'UI & Readability',
+      math_exposition: 'Math Exposition',
+      research_direction: 'Research Direction',
+      feature_idea: 'Feature Idea',
+      bug_report: 'Bug Report'
+    };
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s || '';
+      return d.innerHTML;
+    }
+
+    async function loadFeedback(statusFilter = 'all') {
+      const r = await fetch('/api/feedback?status=' + encodeURIComponent(statusFilter));
+      const j = await r.json();
+      if (!j.ok) return;
+      const items = j.data || [];
+      document.getElementById('fbCount').textContent = items.length;
+      const box = document.getElementById('fbList');
+      if (!items.length) {
+        box.innerHTML = '<p>No feedback items yet — be the first to share a suggestion above.</p>';
+        return;
+      }
+      box.innerHTML = items.map(it => {
+        const canDel = IS_OWNER || (it.author_username && it.author_username === CURRENT_USER);
+        const ownerBtns = IS_OWNER ? `
+          <button class="small" onclick="markStatus('${it.id}', 'planned')">Mark Planned</button>
+          <button class="small" onclick="markStatus('${it.id}', 'implemented')">Mark Implemented</button>
+        ` : '';
+        const delBtn = canDel ? `<button class="small" onclick="deleteFeedback('${it.id}')" style="color:#ea7881;">🗑 Delete</button>` : '';
+        return `
+          <div class="fb-item">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <div>
+                <span class="pill st-${esc(it.status)}">${esc((it.status || 'open').toUpperCase())}</span>
+                <span class="pill" style="background:#212a3b; color:#ecc067;">${esc(CAT_LABELS[it.category] || it.category)}</span>
+                ${it.page_context ? `<span style="font-size:0.84rem; color:var(--muted);">on <code>${esc(it.page_context)}</code></span>` : ''}
+              </div>
+              <span style="font-size:0.83rem; color:var(--muted);">by <strong>${esc(it.author)}</strong> · ${new Date(it.created_at).toLocaleString()}</span>
+            </div>
+            <div style="color:var(--text); white-space:pre-wrap;">${esc(it.content)}</div>
+            ${it.dev_note ? `<div class="dev-note"><strong>Dev Resolution Note:</strong> ${esc(it.dev_note)}</div>` : ''}
+            <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">${ownerBtns}${delBtn}</div>
+          </div>`;
+      }).join('');
+    }
+
+    async function submitFeedback() {
+      const content = document.getElementById('fbContent').value.trim();
+      if (!content) return;
+      const category = document.getElementById('fbCategory').value;
+      const page_context = document.getElementById('fbPage').value.trim();
+      const r = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({content, category, page_context})
+      });
+      const j = await r.json();
+      if (j.ok) {
+        document.getElementById('fbContent').value = '';
+        document.getElementById('fbStatusMsg').textContent = 'Thank you! Your feedback has been saved for review.';
+        loadFeedback();
+      } else {
+        document.getElementById('fbStatusMsg').textContent = j.error || 'Could not save feedback';
+      }
+    }
+
+    async function markStatus(id, status) {
+      const note = prompt('Optional dev note (or leave blank):', '') || '';
+      await fetch('/api/feedback/' + encodeURIComponent(id), {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status, dev_note: note})
+      });
+      loadFeedback();
+    }
+
+    async function deleteFeedback(id) {
+      if (!confirm('Delete this feedback entry?')) return;
+      await fetch('/api/feedback/' + encodeURIComponent(id), {method: 'DELETE'});
+      loadFeedback();
+    }
+
+    loadFeedback();
+  </script>
+</body>
+</html>

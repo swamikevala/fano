@@ -34,6 +34,7 @@
       <a href="/map">Living Map</a>
       <a href="/steer">Steer</a>
       <a href="/document">Full Document</a>
+      <a href="/feedback">💬 Feedback</a>
       <a href="/docs">Guide &amp; Docs</a>
     </div>
   </nav>
@@ -90,7 +91,10 @@
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <span class="badge">{{ ins.status.value | upper }}</span>
-        <span style="color:var(--muted); font-family:system-ui,sans-serif; font-size:0.84rem;">Confidence: {{ ins.confidence.value }}{% if ins.tags %} · {{ ins.tags | join(', ') }}{% endif %}</span>
+        <span style="color:var(--muted); font-size:0.86rem;">
+          Confidence: {{ ins.confidence.value }}{% if ins.tags %} · {{ ins.tags | join(', ') }}{% endif %}
+          · <a href="/insight/{{ ins.id }}" style="color:var(--gold); text-decoration:none; font-weight:600;">Debate &amp; Review Rounds →</a>
+        </span>
       </div>
       {% if rec.get('layman_summary') %}
       <div style="background:rgba(228,184,96,0.09); border-left:3px solid var(--gold); padding:12px 16px; border-radius:6px; margin-bottom:12px;">

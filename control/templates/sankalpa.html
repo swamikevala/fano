@@ -37,6 +37,7 @@
       <a href="/map">Living Map</a>
       <a href="/steer">Steer</a>
       <a href="/document">Full Document</a>
+      <a href="/feedback">💬 Feedback</a>
       <a href="/docs">Guide &amp; Docs</a>
     </div>
   </nav>
@@ -83,7 +84,8 @@
           {% for s in seeds %}
           <div class="seed-row">
             <span class="pill">{{ s.type.value }} · P{{ s.priority }}</span>
-            {{ s.text | math_truncate(240) | math_inline }}
+            <a href="/seed/{{ s.id }}" style="color:var(--text); text-decoration:none;">{{ s.text | math_truncate(220) | math_inline }}</a>
+            <a href="/seed/{{ s.id }}" style="color:var(--gold); font-size:0.85rem; margin-left:6px; text-decoration:none; font-weight:600;">Debate &amp; Rounds →</a>
           </div>
           {% endfor %}
         </div>

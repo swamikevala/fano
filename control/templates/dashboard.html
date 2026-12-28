@@ -1147,6 +1147,7 @@ html, body { max-width: 100vw; overflow-x: hidden; }
     <a href="/map" style="color:#58a6ff;text-decoration:none;display:block;">4. The Living Map (Knowledge Graph)</a>
     <a href="/steer" style="color:#58a6ff;text-decoration:none;display:block;">5. Steer &amp; Correct</a>
     <a href="/docs" style="color:#f2cc60;text-decoration:none;display:block;font-weight:600;">6. Guide &amp; Docs (Getting Started)</a>
+    <a href="/feedback" style="color:#5fd1c3;text-decoration:none;display:block;font-weight:600;margin-top:4px;">7. 💬 App Feedback &amp; Suggestions</a>
   </div>
   <div class="sidebar-header">
     <h1><span class="logo">F</span> Fano</h1>
@@ -1162,6 +1163,9 @@ html, body { max-width: 100vw; overflow-x: hidden; }
     </a>
     <a href="/document" class="nav-link">
       <span class="icon">&#128196;</span> Document Viewer
+    </a>
+    <a href="/feedback" class="nav-link">
+      <span class="icon">&#128172;</span> App Feedback
     </a>
     <a href="/settings" class="nav-link">
       <span class="icon">&#9881;</span> Settings
@@ -1239,6 +1243,27 @@ html, body { max-width: 100vw; overflow-x: hidden; }
     </div>
 
     <div class="stat-grid" id="overview-stats"><!-- JS --></div>
+
+    <!-- Live Research & Consensus Activity Workbench -->
+    <div id="live-workbench" style="margin-bottom: 24px;">
+      <div id="live-now-banner" style="background: linear-gradient(135deg, #162235, #131924); border: 1px solid rgba(88,166,255,0.4); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+        <span style="color: var(--text-secondary);">Loading live research &amp; review status...</span>
+      </div>
+      <div class="research-grid">
+        <div style="background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px;">
+          <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 10px; color: var(--cyan);">
+            &#128270; Currently &amp; Recently Reading (Webpages, arXiv &amp; Sources)
+          </h3>
+          <div id="live-sources-list" style="display:flex; flex-direction:column; gap:10px; font-size:14px; color:var(--text-secondary);">Loading...</div>
+        </div>
+        <div style="background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px;">
+          <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 10px; color: var(--yellow);">
+            &#9878; Currently Exploring &amp; Reviewing (Multi-Model Debates &amp; Rounds)
+          </h3>
+          <div id="live-reviews-list" style="display:flex; flex-direction:column; gap:10px; font-size:14px; color:var(--text-secondary);">Loading...</div>
+        </div>
+      </div>
+    </div>
 
     <div class="pipeline">
       <h3>Insight Pipeline</h3>
@@ -1404,6 +1429,7 @@ var state = {
   sources: [],
   findings: [],
   events: [],
+  activity: null,
   totals: { seeds: 0, insights: 0, sources: 0, findings: 0 },
   lastFingerprint: '',
   status: null,
@@ -1548,7 +1574,8 @@ function loadAllData(forceRender) {
     apiGetEnvelope('/api/research/sources?project_id=' + pid + '&limit=' + srcLimit).catch(function() { return {data: [], total: 0}; }),
     apiGetEnvelope('/api/research/findings?project_id=' + pid + '&limit=' + findLimit + '&summary_chars=320').catch(function() { return {data: [], total: 0}; }),
     apiGetEnvelope('/api/status/events?limit=20').catch(function() { return {data: [], total: 0}; }),
-    apiGet('/api/status').catch(function() { return null; })
+    apiGet('/api/status').catch(function() { return null; }),
+    apiGet('/api/research/activity?project_id=' + pid).catch(function() { return null; })
   ]).then(function(results) {
     state.seeds = results[0].data || [];
     state.insights = results[1].data || [];
@@ -1558,6 +1585,7 @@ function loadAllData(forceRender) {
     state.findings = results[5].data || [];
     state.events = results[6].data || [];
     state.status = results[7] || null;
+    state.activity = results[8] || null;
     state.totals = {
       seeds: typeof results[0].total === 'number' ? results[0].total : state.seeds.length,
       insights: typeof results[1].total === 'number' ? results[1].total : state.insights.length,
@@ -1572,6 +1600,7 @@ function loadAllData(forceRender) {
       state.sources.length, state.findings.length,
       (state.events[0] && state.events[0].timestamp) || '',
       (state.insights[0] && state.insights[0].id) || '',
+      (state.activity && state.activity.current_activity && state.activity.current_activity.updated_at) || '',
       state.status ? state.status.weekly_allowance_pct + ':' + state.status.daemon_running : ''
     ].join('|');
 
@@ -1615,6 +1644,7 @@ function loadMoreFindings() {
    ================================================================ */
 function renderAll() {
   renderOverviewStats();
+  renderLiveWorkbench();
   renderPipeline();
   renderActivityFeed();
   renderSeedsTable();
@@ -1629,7 +1659,7 @@ function renderAll() {
   renderSidebarCounts();
   renderOverviewBadge();
   if (typeof window.typesetMath === 'function') {
-    ['seeds-tbody', 'insights-grid', 'document-cards', 'sources-tbody', 'findings-cards'].forEach(function(id) {
+    ['live-workbench', 'seeds-tbody', 'insights-grid', 'document-cards', 'sources-tbody', 'findings-cards'].forEach(function(id) {
       var node = document.getElementById(id);
       if (node) window.typesetMath(node);
     });
@@ -1639,6 +1669,96 @@ function renderAll() {
 /* ================================================================
    1. Overview
    ================================================================ */
+function renderLiveWorkbench() {
+  var banner = document.getElementById('live-now-banner');
+  var srcBox = document.getElementById('live-sources-list');
+  var revBox = document.getElementById('live-reviews-list');
+  if (!banner || !srcBox || !revBox) return;
+
+  var act = state.activity || {};
+  var cur = act.current_activity;
+  var daemonOn = state.status && state.status.daemon_running;
+  var dot = daemonOn
+    ? '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);margin-right:8px;"></span>'
+    : '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--orange);margin-right:8px;"></span>';
+
+  if (cur && cur.label) {
+    banner.innerHTML =
+      '<div style="flex:1;min-width:240px;">' +
+      '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;margin-bottom:3px;">' +
+      dot + (daemonOn ? 'Autopilot Daemon Active' : 'Latest Recorded Activity') + ' &middot; ' + esc(formatRelative(cur.updated_at)) +
+      '</div>' +
+      '<div style="font-size:15.5px;font-weight:600;color:var(--text-primary);">' + esc(cur.label) + '</div>' +
+      '<div style="font-size:13.8px;color:var(--text-secondary);margin-top:2px;">' + window.formatMathInlineJs(truncate(cur.detail || '', 200)) + '</div>' +
+      '</div>' +
+      (cur.link ? '<a href="' + esc(cur.link) + '" class="header-btn" style="text-decoration:none;white-space:nowrap;">Inspect Details &rarr;</a>' : '');
+  } else {
+    var topThr = (act.threads && act.threads[0]) || null;
+    banner.innerHTML =
+      '<div style="flex:1;min-width:240px;">' +
+      '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;margin-bottom:3px;">' +
+      dot + (daemonOn ? 'Autopilot Daemon Running Continuous Cycles' : 'Idle / Ready') +
+      '</div>' +
+      '<div style="font-size:15px;font-weight:600;color:var(--text-primary);">' +
+      (topThr ? 'Active Exploration: ' + window.formatMathInlineJs(truncate(topThr.seed_text, 150)) : 'Exploring seeds, foraging web sources & running 3-model consensus') +
+      '</div></div>' +
+      (topThr ? '<a href="/seed/' + encodeURIComponent(topThr.seed_id) + '" class="header-btn" style="text-decoration:none;white-space:nowrap;">Open Debate &amp; Reviews &rarr;</a>' : '');
+  }
+
+  var srcs = (act.sources || []).slice(0, 6);
+  if (srcs.length === 0) {
+    srcBox.innerHTML = '<div style="color:var(--text-muted);">No sources investigated yet.</div>';
+  } else {
+    srcBox.innerHTML = srcs.map(function(s) {
+      var extLink = s.is_web
+        ? ' <a href="' + esc(s.url) + '" target="_blank" rel="noopener" style="font-size:11.5px;color:var(--yellow);white-space:nowrap;">[\u2197 Web]</a>'
+        : '';
+      return '<div style="padding:10px 12px;background:var(--bg-primary);border:1px solid var(--border);border-radius:6px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
+        '<a href="/source/' + encodeURIComponent(s.source_id) + '" style="color:var(--text-link);font-weight:600;">' + window.formatMathInlineJs(s.title) + '</a>' +
+        '<span class="tag">' + esc(s.domain) + '</span></div>' +
+        (s.excerpt ? '<div style="font-size:13.2px;color:var(--text-secondary);margin-top:4px;">' + window.formatMathInlineJs(truncate(s.excerpt, 150)) + '</div>' : '') +
+        '<div style="font-size:11.5px;color:var(--text-muted);margin-top:5px;">' +
+        '<a href="/source/' + encodeURIComponent(s.source_id) + '" style="color:var(--cyan);">Read investigated passages &rarr;</a>' +
+        extLink + ' &middot; Trust ' + (s.trust_score || 0) + ' &middot; ' + formatRelative(s.created_at) +
+        '</div></div>';
+    }).join('');
+  }
+
+  var thrs = (act.threads || []).slice(0, 3);
+  var revs = (act.reviews || []).slice(0, 4);
+  var rightHtml = '';
+
+  thrs.forEach(function(t) {
+    var stBadge = t.status === 'active'
+      ? '<span class="badge badge-active">ACTIVE THREAD</span>'
+      : '<span class="badge badge-explored">' + esc(t.status.toUpperCase()) + '</span>';
+    rightHtml +=
+      '<div style="padding:10px 12px;background:var(--bg-primary);border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:6px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
+      stBadge +
+      '<span style="font-size:11.5px;color:var(--text-muted);">' + t.exchange_count + ' exchanges (' + esc((t.models || []).join(', ')) + ')</span></div>' +
+      '<a href="/seed/' + encodeURIComponent(t.seed_id) + '" style="color:var(--text-primary);font-weight:600;display:block;">' + window.formatMathInlineJs(truncate(t.seed_text, 145)) + '</a>' +
+      (t.latest_excerpt ? '<div style="font-size:13px;color:var(--text-secondary);margin-top:4px;">Latest (' + esc(t.latest_role || '') + ' / ' + esc(t.latest_model || '') + '): ' + window.formatMathInlineJs(truncate(t.latest_excerpt, 130)) + '</div>' : '') +
+      '<div style="margin-top:5px;font-size:12px;"><a href="/seed/' + encodeURIComponent(t.seed_id) + '" style="color:var(--yellow);font-weight:600;">View full model-by-model debate &amp; review rounds &rarr;</a></div>' +
+      '</div>';
+  });
+
+  revs.forEach(function(rv) {
+    var href = rv.seed_id ? ('/seed/' + encodeURIComponent(rv.seed_id) + '#insight-' + encodeURIComponent(rv.insight_id)) : ('/insight/' + encodeURIComponent(rv.insight_id));
+    rightHtml +=
+      '<div style="padding:10px 12px;background:var(--bg-primary);border:1px solid var(--border);border-left:3px solid var(--purple);border-radius:6px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
+      '<span class="badge badge-' + esc(statusCss(rv.status)) + '">' + esc(rv.status.toUpperCase()) + '</span>' +
+      '<span style="font-size:11.5px;color:var(--text-muted);">Consensus: ' + esc(String(rv.verdict || '').toUpperCase()) + (rv.rounds ? ' &middot; ' + rv.rounds + ' round(s)' : '') + '</span></div>' +
+      '<a href="' + href + '" style="color:var(--text-primary);display:block;font-size:13.8px;">' + window.formatMathInlineJs(truncate(rv.summary, 155)) + '</a>' +
+      '<div style="margin-top:5px;font-size:12px;"><a href="' + href + '" style="color:var(--purple);font-weight:600;">Inspect consensus review details &rarr;</a></div>' +
+      '</div>';
+  });
+
+  revBox.innerHTML = rightHtml || '<div style="color:var(--text-muted);">No active threads or consensus reviews yet.</div>';
+}
+
 function renderOverviewBadge() {
   var proj = state.projects.find(function(p) { return p.id === state.projectId; });
   var badge = document.getElementById('overview-badge');
@@ -1741,8 +1861,9 @@ function renderSeedsTable() {
         '<span class="arrow">&rarr;</span><span>' + esc(shortId(seed.id)) + '</span></div>';
     }
     return '<tr>' +
-      '<td class="id-cell">' + esc(shortId(seed.id)) + '</td>' +
-      '<td>' + window.formatMathInlineJs(truncate(seed.text, 100)) + '</td>' +
+      '<td class="id-cell"><a href="/seed/' + encodeURIComponent(seed.id) + '">' + esc(shortId(seed.id)) + '</a></td>' +
+      '<td><a href="/seed/' + encodeURIComponent(seed.id) + '" style="color:var(--text-primary);font-weight:500;">' + window.formatMathInlineJs(truncate(seed.text, 110)) + '</a>' +
+      ' <a href="/seed/' + encodeURIComponent(seed.id) + '" style="font-size:12px;color:var(--yellow);margin-left:6px;white-space:nowrap;font-weight:600;">[Debate &amp; Rounds &rarr;]</a></td>' +
       '<td><span class="badge badge-' + esc(seed.type || 'conjecture') + '">' + esc(seed.type || 'conjecture') + '</span></td>' +
       '<td><div class="priority-bar">' + segments + '</div></td>' +
       '<td>' + lineage + '</td>' +
@@ -1847,6 +1968,7 @@ function renderInsightsGrid() {
       '</div>' +
       gaugesHtml +
       '<div class="insight-actions">' +
+      '<a class="action-btn" href="/insight/' + encodeURIComponent(insight.id) + '" style="color:var(--yellow);border-color:rgba(227,179,65,0.4);text-decoration:none;font-weight:600;">Consensus Rounds &rarr;</a>' +
       '<button class="action-btn" onclick="endorseInsight(\'' + esc(insight.id) + '\')">Endorse</button>' +
       '<button class="action-btn" onclick="dismissInsight(\'' + esc(insight.id) + '\')">Dismiss</button>' +
       '</div>' +

@@ -970,3 +970,38 @@ class TestFiltering:
         assert body["ok"] is True
         assert len(body["data"]) == 1
         assert body["data"][0]["id"] == "a-open"
+
+
+class TestFeedbackAndSeedDossier:
+    def test_app_feedback_crud(self, client):
+        create_resp = client.post("/api/feedback", json={
+            "category": "ui_ux",
+            "page_context": "/wiki",
+            "content": "Add quick jump links between theorems",
+        })
+        assert create_resp.status_code == 201
+        fb_id = create_resp.get_json()["data"]["id"]
+
+        list_resp = client.get("/api/feedback")
+        assert list_resp.status_code == 200
+        items = list_resp.get_json()["data"]
+        assert any(it["id"] == fb_id for it in items)
+
+        del_resp = client.delete(f"/api/feedback/{fb_id}")
+        assert del_resp.status_code == 200
+        assert del_resp.get_json()["data"]["deleted"] is True
+
+    def test_seed_dossier_and_live_activity(self, client, store, loop):
+        project = _make_project()
+        loop.run_until_complete(store.create_project(project))
+        sd = _make_seed(sid="seed-debate-1")
+        loop.run_until_complete(store.create_seed(sd))
+
+        dos_resp = client.get("/api/seeds/seed-debate-1/dossier")
+        assert dos_resp.status_code == 200
+        assert dos_resp.get_json()["data"]["seed"]["id"] == "seed-debate-1"
+
+        act_resp = client.get("/api/research/activity?project_id=proj-1")
+        assert act_resp.status_code == 200
+        assert "sources" in act_resp.get_json()["data"]
+        assert "reviews" in act_resp.get_json()["data"]

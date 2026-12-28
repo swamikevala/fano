@@ -112,6 +112,7 @@ def create_app(
         annotations_bp,
         auth_bp,
         document_bp,
+        feedback_bp,
         insights_bp,
         projects_bp,
         research_bp,
@@ -130,6 +131,7 @@ def create_app(
     app.register_blueprint(insights_bp)
     app.register_blueprint(document_bp)
     app.register_blueprint(annotations_bp)
+    app.register_blueprint(feedback_bp)
     app.register_blueprint(research_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(status_bp)

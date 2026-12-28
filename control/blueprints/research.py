@@ -33,6 +33,116 @@ from .helpers import (
 bp = Blueprint("research_v2", __name__, url_prefix="/api/research")
 
 
+@bp.route("/activity", methods=["GET"])
+def live_activity():
+    """Return what Fano is currently researching (webpages/sources) and reviewing (threads/consensus)."""
+    project_id = request.args.get("project_id")
+    if not project_id:
+        return err("project_id query parameter is required", "VALIDATION_ERROR")
+    denied = check_project_access(project_id)
+    if denied:
+        return denied
+
+    store = get_store()
+    owner_view = is_current_user_owner()
+
+    raw_live = run_async(store.get_setting("live.current_activity"))
+    current_act = None
+    if raw_live:
+        try:
+            current_act = json.loads(raw_live)
+        except ValueError:
+            current_act = None
+
+    seeds_by_id = {s.id: s for s in run_async(store.list_seeds(project_id))}
+    threads = run_async(store.list_threads(project_id))
+    threads.sort(key=lambda t: (0 if t.status.value == "active" else 1, -t.updated_at.timestamp()))
+    thread_to_seed = {t.id: t.seed_id for t in threads}
+
+    threads_summary = []
+    for t in threads[:6]:
+        sd = seeds_by_id.get(t.seed_id)
+        exs = run_async(store.get_exchanges(t.id))
+        exs.sort(key=lambda e: e.sequence)
+        last_ex = exs[-1] if exs else None
+        models_used = list(dict.fromkeys(e.model for e in exs))
+        threads_summary.append({
+            "thread_id": t.id,
+            "seed_id": t.seed_id,
+            "seed_text": math_truncate(sd.text, 180) if sd else f"Seed {t.seed_id[:8]}",
+            "status": t.status.value,
+            "exchange_count": t.exchange_count,
+            "models": models_used,
+            "latest_role": last_ex.role.value if last_ex else None,
+            "latest_model": last_ex.model if last_ex else None,
+            "latest_excerpt": math_truncate(last_ex.response, 210) if last_ex else "",
+            "updated_at": t.updated_at.isoformat(),
+        })
+
+    insights = run_async(store.list_insights(project_id))
+    status_rank = {"reviewing": 0, "attested": 1, "disputed": 2, "interesting": 3, "extracted": 4, "incorporated": 5}
+    insights.sort(key=lambda i: (status_rank.get(i.status.value, 9), -i.created_at.timestamp()))
+    reviews_summary = []
+    for ins in insights[:8]:
+        rec = ins.review_record if isinstance(ins.review_record, dict) else {}
+        layman = str(rec.get("layman_summary") or "").strip()
+        seed_id = thread_to_seed.get(ins.source_thread_id or "", "")
+        r_hist = rec.get("round_history") or (rec.get("assessment") or {}).get("round_history") or []
+        reviews_summary.append({
+            "insight_id": ins.id,
+            "thread_id": ins.source_thread_id,
+            "seed_id": seed_id,
+            "status": ins.status.value,
+            "summary": math_truncate(layman or ins.text, 200),
+            "verdict": rec.get("verdict") or ("pending_review" if ins.status.value in ("extracted", "reviewing") else ins.status.value),
+            "rounds": rec.get("rounds", 0),
+            "confidence": rec.get("confidence"),
+            "has_round_history": bool(r_hist),
+            "scores": ins.evaluation_scores or {},
+            "created_at": ins.created_at.isoformat(),
+        })
+
+    sources = [
+        s for s in run_async(store.list_sources(project_id))
+        if owner_view or s.domain != "private_local"
+    ]
+    sources.sort(
+        key=lambda s: (
+            0 if s.url.startswith(("http://", "https://")) else (1 if s.url.startswith("resonance://") else 2),
+            -s.created_at.timestamp(),
+        )
+    )
+    findings = [
+        f for f in run_async(store.list_findings(project_id))
+        if owner_view or (f.domain != "private_local" and f.finding_type != "private_prior_note")
+    ]
+    finding_by_src: dict[str, str] = {}
+    for f in findings:
+        if f.source_id and f.source_id not in finding_by_src:
+            finding_by_src[f.source_id] = math_truncate(f.summary, 190)
+
+    sources_summary = []
+    for s in sources[:10]:
+        sources_summary.append({
+            "source_id": s.id,
+            "title": s.title or s.url,
+            "url": s.url,
+            "is_web": s.url.startswith(("http://", "https://")),
+            "domain": s.domain or "general",
+            "trust_score": s.trust_score,
+            "excerpt": finding_by_src.get(s.id, ""),
+            "created_at": s.created_at.isoformat(),
+        })
+
+    return ok({
+        "current_activity": current_act,
+        "threads": threads_summary,
+        "reviews": reviews_summary,
+        "sources": sources_summary,
+        "thread_to_seed": thread_to_seed,
+    })
+
+
 @bp.route("/findings", methods=["GET"])
 def list_findings():
     project_id = request.args.get("project_id")

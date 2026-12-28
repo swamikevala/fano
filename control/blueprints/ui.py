@@ -266,6 +266,95 @@ def docs_guide() -> str:
     return render_template("docs.html", project=project)
 
 
+@bp.route("/feedback")
+def app_feedback_page() -> str:
+    """Screen 6: App Feedback & Suggestions Board (owners + collaborators)."""
+    store = get_store()
+    project = _resolve_active_project(store)
+    from_page = (request.args.get("from") or "").strip()[:200]
+    return render_template(
+        "feedback.html",
+        project=project,
+        from_page=from_page,
+        is_owner=_is_owner(project),
+    )
+
+
+@bp.route("/seed/<seed_id>")
+def seed_inspector(seed_id: str):
+    """Deep Inspector for a Seed: all multi-model thread exchanges + per-model consensus review rounds."""
+    store = get_store()
+    project = _resolve_active_project(store)
+    seed = run_async(store.get_seed(seed_id))
+    if seed is None or (project and seed.project_id != project.id):
+        return ("Seed not found", 404)
+
+    all_seeds = run_async(store.list_seeds(seed.project_id))
+    parent_seed = next((s for s in all_seeds if s.id == seed.parent_seed_id), None) if seed.parent_seed_id else None
+    child_seeds = [s for s in all_seeds if s.parent_seed_id == seed.id]
+
+    threads = [t for t in run_async(store.list_threads(seed.project_id)) if t.seed_id == seed.id]
+    threads.sort(key=lambda t: t.created_at)
+
+    thread_bundles = []
+    total_exchanges = 0
+    total_insights = 0
+    for thr in threads:
+        exs = run_async(store.get_exchanges(thr.id))
+        exs.sort(key=lambda e: e.sequence)
+        ins_list = run_async(store.get_insights_for_thread(thr.id))
+        ins_list.sort(key=lambda i: i.created_at)
+        total_exchanges += len(exs)
+        total_insights += len(ins_list)
+        enriched_ins = []
+        for ins in ins_list:
+            rec = ins.review_record if isinstance(ins.review_record, dict) else {}
+            r_hist = rec.get("round_history") or (rec.get("assessment") or {}).get("round_history") or []
+            layman, sig, formal = extract_insight_layers(ins)
+            comments = run_async(store.get_insight_comments(ins.id)) if hasattr(store, "get_insight_comments") else []
+            enriched_ins.append({
+                "insight": ins,
+                "layman": layman,
+                "significance": sig,
+                "formal": formal,
+                "review_record": rec,
+                "round_history": r_hist,
+                "verification": rec.get("verification"),
+                "comments": comments,
+            })
+        thread_bundles.append({
+            "thread": thr,
+            "exchanges": exs,
+            "insights": enriched_ins,
+        })
+
+    return render_template(
+        "seed_detail.html",
+        project=project,
+        seed=seed,
+        parent_seed=parent_seed,
+        child_seeds=child_seeds,
+        thread_bundles=thread_bundles,
+        total_exchanges=total_exchanges,
+        total_insights=total_insights,
+    )
+
+
+@bp.route("/insight/<insight_id>")
+def insight_inspector_redirect(insight_id: str):
+    """Jump straight to the parent seed's debate & consensus review inspector anchored on this insight."""
+    from flask import redirect
+    store = get_store()
+    ins = run_async(store.get_insight(insight_id))
+    if ins is None:
+        return ("Insight not found", 404)
+    if ins.source_thread_id:
+        thr = run_async(store.get_thread(ins.source_thread_id))
+        if thr:
+            return redirect(f"/seed/{thr.seed_id}#insight-{ins.id}")
+    return redirect(f"/dashboard#insights")
+
+
 @bp.route("/")
 @bp.route("/dashboard")
 def dashboard() -> str:

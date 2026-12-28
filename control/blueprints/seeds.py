@@ -121,6 +121,50 @@ def get_seed(seed_id: str):
     return ok(serialize(seed))
 
 
+@bp.route("/seeds/<seed_id>/dossier", methods=["GET"])
+def get_seed_dossier(seed_id: str):
+    """Return full multi-model thread debate exchanges & per-model consensus review rounds for a seed."""
+    store = get_store()
+    seed = run_async(store.get_seed(seed_id))
+    if seed is None:
+        return err("Seed not found", "NOT_FOUND", 404)
+    denied = check_project_access(seed.project_id)
+    if denied:
+        return denied
+
+    all_seeds = run_async(store.list_seeds(seed.project_id))
+    parent_seed = next((s for s in all_seeds if s.id == seed.parent_seed_id), None) if seed.parent_seed_id else None
+    child_seeds = [s for s in all_seeds if s.parent_seed_id == seed.id]
+
+    all_threads = [t for t in run_async(store.list_threads(seed.project_id)) if t.seed_id == seed.id]
+    all_threads.sort(key=lambda t: t.created_at)
+
+    threads_out = []
+    for thr in all_threads:
+        exchanges = run_async(store.get_exchanges(thr.id))
+        exchanges.sort(key=lambda e: e.sequence)
+        thr_insights = run_async(store.get_insights_for_thread(thr.id))
+        thr_insights.sort(key=lambda i: i.created_at)
+        ins_out = []
+        for ins in thr_insights:
+            comments = run_async(store.get_insight_comments(ins.id)) if hasattr(store, "get_insight_comments") else []
+            d_ins = serialize(ins)
+            d_ins["comments"] = [serialize(c) for c in comments]
+            ins_out.append(d_ins)
+        threads_out.append({
+            "thread": serialize(thr),
+            "exchanges": [serialize(ex) for ex in exchanges],
+            "insights": ins_out,
+        })
+
+    return ok({
+        "seed": serialize(seed),
+        "parent_seed": serialize(parent_seed) if parent_seed else None,
+        "child_seeds": [serialize(cs) for cs in child_seeds],
+        "threads": threads_out,
+    })
+
+
 @bp.route("/seeds/<seed_id>", methods=["PUT"])
 def update_seed(seed_id: str):
     store = get_store()

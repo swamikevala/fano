@@ -33,6 +33,7 @@
       <a href="/map">Living Map</a>
       <a class="active" href="/steer">Steer</a>
       <a href="/document">Full Document</a>
+      <a href="/feedback">💬 Feedback</a>
       <a href="/docs">Guide &amp; Docs</a>
     </div>
   </nav>
@@ -44,7 +45,10 @@
     <h2>Active Seeds &amp; Open Forks</h2>
     {% for s in seeds %}
     <div class="card">
-      <div style="margin-bottom:6px;"><strong>[{{ s.type.value | upper }} · P{{ s.priority }}]</strong></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <strong>[{{ s.type.value | upper }} · P{{ s.priority }}]</strong>
+        <a href="/seed/{{ s.id }}" style="color:var(--gold); font-size:0.88rem; text-decoration:none; font-weight:600;">Inspect Debate &amp; Consensus Rounds →</a>
+      </div>
       {{ s.text | math_md }}
       <input id="note-{{ s.id }}" type="text" placeholder="Optional clarification if misunderstood (e.g. 'Focus on clock-free encounters, not integer step speeds')">
       <div style="margin-top:10px;">
@@ -59,7 +63,10 @@
     {% for ins in insights %}
     {% set rec = ins.review_record or {} %}
     <div class="card">
-      <div style="margin-bottom:6px;"><strong>[{{ ins.status.value | upper }}]</strong></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <strong>[{{ ins.status.value | upper }}]</strong>
+        <a href="/insight/{{ ins.id }}" style="color:var(--gold); font-size:0.88rem; text-decoration:none; font-weight:600;">Inspect Consensus Rounds &amp; Thread →</a>
+      </div>
       {% if rec.get('layman_summary') %}
       <div style="background:rgba(228,184,96,0.09); border-left:3px solid var(--gold); padding:10px 14px; border-radius:6px; margin-bottom:10px;">
         <div style="font-family:system-ui,sans-serif; font-size:0.76rem; text-transform:uppercase; color:var(--gold); font-weight:700;">In Plain Words</div>

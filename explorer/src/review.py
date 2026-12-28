@@ -148,7 +148,20 @@ class ReviewPanel:
 
     async def review(self, insight: Insight, project: Project) -> InsightStatus:
         """Assess an insight via consensus and require verified evidence for attestation."""
+        import json as _json
         await self._store.update_insight(insight.id, status=InsightStatus.REVIEWING)
+        try:
+            await self._store.set_setting("live.current_activity", _json.dumps({
+                "stage": "reviewing_insight",
+                "label": "3-Model Consensus Panel Reviewing Insight",
+                "detail": insight.text[:220],
+                "insight_id": insight.id,
+                "thread_id": insight.source_thread_id,
+                "link": f"/insight/{insight.id}",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }))
+        except Exception:
+            pass
         task = InsightReviewTask(insight, project)
 
         try:
@@ -163,11 +176,29 @@ class ReviewPanel:
             return InsightStatus.TRANSIENT_FAILURE
 
         assessed_digest = statement_digest(insight.text)
+        round_history_data = [
+            {
+                "round_num": rr.round_num,
+                "is_converged": rr.is_converged,
+                "verdict": rr.verdict.value if rr.verdict else None,
+                "responses": [
+                    {
+                        "backend": r.backend,
+                        "verdict": r.verdict.value,
+                        "scores": dict(r.scores),
+                        "reasoning": r.reasoning,
+                    }
+                    for r in rr.responses
+                ],
+            }
+            for rr in (getattr(result, "round_history", None) or [])
+        ]
         assessment = {
             "rounds": result.rounds_completed,
             "confidence": result.confidence,
             "verdict": result.verdict.value,
             "statement_digest": assessed_digest,
+            "round_history": round_history_data,
         }
 
         verification: VerificationRecord | None = None

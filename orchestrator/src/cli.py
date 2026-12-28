@@ -516,6 +516,13 @@ async def run_reflection(
     ) or "(no cooled lineages yet)"
 
     op_logs = summarize_operational_logs(root / "logs", root=root)
+    raw_fb = await store.get_setting("app.feedback_items")
+    fb_items: list[dict[str, Any]] = json.loads(raw_fb) if raw_fb else []
+    open_fb = [f for f in fb_items if f.get("status") in ("open", "planned")]
+    fb_preview = "\n".join(
+        f"- [{f.get('category', 'general')}] ({f.get('author', 'user')} on {f.get('page_context') or 'app'}): {str(f.get('content', ''))[:240]}"
+        for f in open_fb[-8:]
+    ) or "(no open user feedback items)"
 
     prompt = (
         f"Fano v3 Autonomous Meta-Reflection Check for project '{project.name}'.\n"
@@ -526,11 +533,12 @@ async def run_reflection(
         f"http_5xx={op_logs['http']['error_5xx_count']}, slow_reqs={op_logs['http']['slow_request_count']}, "
         f"oversized_reqs={op_logs['http']['oversized_response_count']}, app_errors={op_logs['telemetry']['error_count']}, "
         f"rca_incidents={op_logs['incidents_rca']['total_recent']}\n"
+        f"Open User & Collaborator App Feedback ({len(open_fb)}):\n{fb_preview}\n"
         f"Recent Companion-Guide Sections:\n{section_previews}\n"
         f"Recent Cooled/Retired Lineages:\n{cooled_previews}\n"
         f"Open persistent edge-case backlog items: {len([b for b in backlog_items if b.get('status') == 'open'])}\n"
         "Assess in 4 concise bullet points: (1) Companion-Guide clarity & mathematical depth, "
-        "(2) Fruitfulness vs rabbit-hole balance, (3) Operational log health & recommended parameter/code tuning, "
+        "(2) Fruitfulness vs rabbit-hole balance, (3) Operational log health & user feedback items to incorporate next, "
         "(4) Top persistent backlog item to harden next."
     )
 
@@ -585,6 +593,7 @@ async def run_reflection(
         "consensus_reached": consensus_reached,
         "touchstone_score": touchstone.get("overall_horizon_score", 0.0),
         "open_backlog_count": len([b for b in backlog_items if b.get("status") == "open"]),
+        "open_feedback_count": len(open_fb),
         "operational_health": {
             "git_sha": op_logs["git_sha"],
             "healthy": op_logs["healthy"],
@@ -894,6 +903,27 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                 for s in seeds
             ], indent=2))
             return 0
+
+        if args.cmd == "feedback":
+            raw_fb = await store.get_setting("app.feedback_items")
+            items = json.loads(raw_fb) if raw_fb else []
+            if args.fb_action == "list":
+                st = (args.status or "all").lower()
+                filtered = items if st == "all" else [x for x in items if x.get("status") == st]
+                print(json.dumps(filtered, indent=2, ensure_ascii=False))
+                return 0
+            if args.fb_action == "update":
+                target = next((x for x in items if x.get("id") == args.id), None)
+                if not target:
+                    print(json.dumps({"ok": False, "error": "not_found"}))
+                    return 1
+                target["status"] = args.status
+                if args.note is not None:
+                    target["dev_note"] = args.note
+                target["updated_at"] = datetime.now(timezone.utc).isoformat()
+                await store.set_setting("app.feedback_items", json.dumps(items, ensure_ascii=False))
+                print(json.dumps({"ok": True, "updated": target}, indent=2, ensure_ascii=False))
+                return 0
 
         if args.cmd == "user":
             from werkzeug.security import generate_password_hash
@@ -1237,6 +1267,15 @@ def build_parser() -> argparse.ArgumentParser:
     uset.add_argument("password")
     uset.add_argument("--role", default="collaborator", choices=["owner", "collaborator"])
     uset.add_argument("--display-name", default=None)
+
+    fbp = sub.add_parser("feedback", help="Inspect and update user/collaborator app feedback items")
+    fbsub = fbp.add_subparsers(dest="fb_action", required=True)
+    fbl = fbsub.add_parser("list")
+    fbl.add_argument("--status", default="open", choices=["all", "open", "planned", "implemented", "archived"])
+    fbu = fbsub.add_parser("update")
+    fbu.add_argument("id")
+    fbu.add_argument("--status", required=True, choices=["open", "planned", "implemented", "archived"])
+    fbu.add_argument("--note", default=None)
 
     up = sub.add_parser("ui", help="Run the Fano v3 Web UI on 127.0.0.1:8080")
     up.add_argument("--host", default="127.0.0.1")

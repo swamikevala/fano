@@ -322,6 +322,19 @@ class WebResearchForager:
         else:
             spec = await self._choose_next_forage_spec(project)
 
+        try:
+            await self._store.set_setting("live.current_activity", json.dumps({
+                "stage": "foraging_external_sources",
+                "label": f"Reading External Literature ({spec['provider']} · {spec['track']})",
+                "detail": f"Query: {spec['query']} — {spec['rationale']}",
+                "query": spec["query"],
+                "domain": spec["track"],
+                "link": "/dashboard#research",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }))
+        except Exception:
+            pass
+
         ingested: list[dict[str, Any]] = []
         try:
             candidates = await self.discover_urls(spec["provider"], spec["query"], max_results=max_results)

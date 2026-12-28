@@ -91,6 +91,22 @@ class ThreadManager:
         seed = await self._store.get_seed(thread.seed_id)
         exchanges = await self._store.get_exchanges(thread.id)
 
+        try:
+            import json as _json
+            await self._store.set_setting("live.current_activity", _json.dumps({
+                "stage": "exploring_seed",
+                "label": f"Exploring Seed — Exchange #{seq} ({role.value} via {backend})",
+                "detail": (seed.text[:220] if seed else f"Thread {thread.id}"),
+                "seed_id": thread.seed_id,
+                "thread_id": thread.id,
+                "model": backend,
+                "role": role.value,
+                "link": f"/seed/{thread.seed_id}",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }))
+        except Exception:
+            pass
+
         prompt = build_exchange_prompt(project, thread, exchanges, role, seed)
         response = await self._llm.send(backend, prompt, module="explorer")
 

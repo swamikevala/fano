@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seed Debate &amp; Consensus Review Rounds — Fano v3</title>
+  {% include "_mathjax_head.html" %}
+  <style>
+    :root { --bg: #0e121a; --card: #161c27; --border: #2c3649; --text: #f1f5fb; --muted: #b8c4d6; --gold: #ecc067; --teal: #5fd1c3; --rose: #ea7881; --blue: #6cb2ff; --purple: #c59bff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; max-width: 100vw; overflow-x: hidden; font-family: var(--fano-sans); font-size: 16.5px; background: var(--bg); color: var(--text); line-height: 1.76; }
+    nav.topnav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 15px 30px; background: #121722; border-bottom: 1px solid var(--border); }
+    nav.topnav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav.topnav .links a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 0.94rem; font-weight: 500; }
+    nav.topnav .links a:hover { color: var(--gold); }
+    main { max-width: 1120px; margin: 28px auto; padding: 0 24px 80px; overflow-wrap: anywhere; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px 30px; margin-bottom: 22px; }
+    .pill { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #222c3e; color: var(--teal); margin-right: 8px; }
+    .ex-card { background: #111622; border: 1px solid var(--border); border-left: 4px solid var(--blue); border-radius: 10px; padding: 18px 22px; margin-bottom: 14px; }
+    .ex-card.role-explorer { border-left-color: var(--blue); }
+    .ex-card.role-critic { border-left-color: var(--rose); }
+    .ex-card.role-synthesizer { border-left-color: var(--purple); }
+    .round-box { background: #0f141e; border: 1px solid var(--border); border-radius: 9px; padding: 16px 20px; margin-top: 12px; }
+    .model-vote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 12px; }
+    .model-vote-card { background: #151c28; border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+    .verdict-accept { color: var(--teal); border-color: rgba(95,209,195,0.45); background: rgba(95,209,195,0.12); }
+    .verdict-reject { color: var(--rose); border-color: rgba(234,120,129,0.45); background: rgba(234,120,129,0.12); }
+    .verdict-uncertain { color: var(--gold); border-color: rgba(236,192,103,0.45); background: rgba(236,192,103,0.12); }
+    .score-chip { display: inline-block; font-family: var(--fano-mono); font-size: 0.78rem; background: #0e131c; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; margin: 2px 4px 2px 0; color: #d6e2f3; }
+    button.steer-btn { background: #212a3b; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 13px; font-size: 0.86rem; font-weight: 600; cursor: pointer; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/dashboard">FANO v3 · Seed Debate &amp; Consensus Inspector</a>
+    <div class="links">
+      <a href="/dashboard">← Back to Dashboard</a>
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/wiki">Living Wiki</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/feedback?from=/seed/{{ seed.id }}">💬 Feedback</a>
+      <a href="/docs">Docs</a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="card">
+      <div style="margin-bottom: 10px;">
+        <span class="pill">{{ seed.type.value | upper }}</span>
+        <span class="pill">Priority P{{ seed.priority }}</span>
+        <span class="pill">Status: {{ seed.status.value }}</span>
+        <span class="pill">{{ thread_bundles | length }} Thread(s) · {{ total_exchanges }} Model Exchanges · {{ total_insights }} Extracted Insights</span>
+      </div>
+      <h1 style="margin: 8px 0 12px 0; font-size: 1.75rem; line-height: 1.35;">{{ seed.text | math_inline }}</h1>
+      {% if seed.tags %}
+      <div style="font-size: 0.88rem; color: var(--muted);">Tags: {{ seed.tags | join(', ') }}</div>
+      {% endif %}
+      {% if parent_seed %}
+      <div style="margin-top:10px; font-size:0.92rem;">Evolved from parent seed: <a href="/seed/{{ parent_seed.id }}" style="color:var(--gold);">{{ parent_seed.text | math_truncate(110) | math_inline }}</a></div>
+      {% endif %}
+      {% if child_seeds %}
+      <div style="margin-top:10px; font-size:0.92rem;">
+        Spawned follow-up seeds:
+        {% for cs in child_seeds %}
+        <div>→ <a href="/seed/{{ cs.id }}" style="color:var(--teal);">{{ cs.text | math_truncate(120) | math_inline }}</a></div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    {% if not thread_bundles %}
+    <div class="card">
+      <h2 style="margin-top:0;">Queued in Seed Garden</h2>
+      <p style="color:var(--muted); margin-bottom:0;">
+        This seed has not started an exploration thread yet — the background Explorer selects seeds by priority and fruitfulness during autonomous cycles.
+        You can boost its priority to P10 right now:
+        <button class="steer-btn" style="border-color:var(--teal); color:var(--teal); margin-left:8px;" onclick="boostSeed('{{ project.id if project else seed.project_id }}', '{{ seed.id }}')">Boost &amp; Deepen Seed</button>
+        <span id="boostMsg" style="color:var(--teal); margin-left:8px;"></span>
+      </p>
+    </div>
+    {% endif %}
+
+    {% for tb in thread_bundles %}
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+        <h2 style="margin:0;">Exploration Thread #{{ loop.index }} ({{ tb.exchanges | length }} Multi-Model Exchanges)</h2>
+        <span class="pill">Status: {{ tb.thread.status.value }}{% if tb.thread.retire_reason %} ({{ tb.thread.retire_reason }}){% endif %}</span>
+      </div>
+      <p style="color:var(--muted); margin-top:0; font-size:0.95rem;">
+        Models rotate roles across <strong>Explorer</strong> (proposes mathematical structure), <strong>Critic</strong> (probes for counterexamples &amp; edge cases), and <strong>Synthesizer</strong> (distills surviving theorems &amp; definitions).
+      </p>
+
+      {% for ex in tb.exchanges %}
+      <details class="ex-card role-{{ ex.role.value }}" {% if loop.index <= 3 or loop.last %}open{% endif %}>
+        <summary style="cursor:pointer; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-weight:600;">
+          <span>
+            Exchange #{{ ex.sequence }} ·
+            <span style="text-transform:uppercase; color:{% if ex.role.value == 'critic' %}var(--rose){% elif ex.role.value == 'synthesizer' %}var(--purple){% else %}var(--blue){% endif %};">{{ ex.role.value }}</span>
+            · Model: <code>{{ ex.model }}</code>
+          </span>
+          <span style="font-size:0.82rem; color:var(--muted); font-weight:400;">{{ ex.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+        </summary>
+        <div style="margin-top:14px;">{{ ex.response | math_md }}</div>
+      </details>
+      {% endfor %}
+
+      {% if tb.insights %}
+      <h2 style="margin-top:30px; border-top:1px solid var(--border); padding-top:24px;">
+        Extracted Insights &amp; Consensus Panel Review Rounds ({{ tb.insights | length }})
+      </h2>
+
+      {% for item in tb.insights %}
+      {% set ins = item.insight %}
+      {% set rec = item.review_record %}
+      <div class="round-box" id="insight-{{ ins.id }}" style="margin-bottom:20px; border-left:4px solid {% if ins.status.value in ('attested','incorporated') %}var(--teal){% elif ins.status.value in ('disputed','discarded') %}var(--rose){% else %}var(--gold){% endif %};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <span class="pill">{{ ins.status.value | upper }}</span>
+            {% if rec.get('verdict') %}
+            <span class="pill verdict-{{ rec.get('verdict') }}">Consensus Verdict: {{ rec.get('verdict') | upper }} ({{ rec.get('rounds', 1) }} round{{ 's' if rec.get('rounds', 1) != 1 else '' }} · agreement {{ '%.0f' | format((rec.get('confidence', 0) or 0) * 100) }}%)</span>
+            {% endif %}
+          </div>
+          <span style="font-family:var(--fano-mono); font-size:0.8rem; color:var(--muted);">ID: {{ ins.id[:10] }}</span>
+        </div>
+
+        {% if item.layman %}
+        <div style="background:rgba(236,192,103,0.09); border-left:3px solid var(--gold); padding:12px 16px; border-radius:7px; margin-bottom:12px;">
+          <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--gold); font-weight:700; margin-bottom:4px;">In Plain Words</div>
+          <div>{{ item.layman | math_md }}</div>
+          {% if item.significance %}
+          <div style="margin-top:6px; font-size:0.93rem; color:var(--muted);"><strong>Why it matters:</strong> {{ item.significance | math_inline }}</div>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        <div style="margin-bottom:12px;">
+          <strong style="color:var(--gold); font-size:0.9rem;">Formal Mathematical Statement:</strong>
+          <div style="margin-top:6px;">{{ item.formal | math_md }}</div>
+        </div>
+
+        {% if ins.evaluation_scores %}
+        <div style="margin-bottom:12px;">
+          <strong style="font-size:0.86rem; color:var(--muted);">Panel Aggregate Criterion Scores:</strong><br>
+          {% for k, v in ins.evaluation_scores.items() %}
+          <span class="score-chip">{{ k }}: <strong>{{ '%.2f' | format(v) }}</strong></span>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if item.round_history %}
+        <div style="margin-top:14px;">
+          <strong style="color:var(--teal); font-size:0.95rem;">Per-Model Consensus Debate Rounds:</strong>
+          {% for rr in item.round_history %}
+          <div style="margin-top:10px; padding:12px 14px; background:#121824; border:1px solid var(--border); border-radius:8px;">
+            <div style="font-weight:600; font-size:0.92rem; color:var(--gold);">
+              Round {{ rr.round_num }} —
+              {% if rr.is_converged %}Converged on <code>{{ (rr.verdict or '') | upper }}</code>{% else %}Deliberating (not yet converged){% endif %}
+            </div>
+            <div class="model-vote-grid">
+              {% for resp in rr.responses %}
+              <div class="model-vote-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <strong style="color:#fff;">Model: <code>{{ resp.backend }}</code></strong>
+                  <span class="pill verdict-{{ resp.verdict }}" style="margin-right:0;">{{ resp.verdict | upper }}</span>
+                </div>
+                {% if resp.scores %}
+                <div style="margin-bottom:8px;">
+                  {% for sk, sv in resp.scores.items() %}
+                  <span class="score-chip">{{ sk }}: {{ '%.1f' | format(sv) }}</span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+                <div style="font-size:0.93rem; color:var(--muted);">{{ resp.reasoning | math_md }}</div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% elif rec.get('rounds') %}
+        <div style="margin-top:10px; padding:10px 14px; background:#121824; border:1px solid var(--border); border-radius:7px; font-size:0.9rem; color:var(--muted);">
+          Reviewed across <strong>{{ rec.get('rounds') }} consensus round(s)</strong> (verdict: <code>{{ rec.get('verdict') }}</code>, panel agreement: <code>{{ '%.0f' | format((rec.get('confidence', 0) or 0) * 100) }}%</code>) derived from the multi-model Explorer / Critic / Synthesizer exchanges above. All newly reviewed insights also record individual per-round model reasoning cards here.
+        </div>
+        {% endif %}
+
+        {% if item.verification %}
+        <details style="margin-top:12px; background:#121824; border:1px solid var(--border); border-radius:7px; padding:10px 14px;">
+          <summary style="cursor:pointer; color:var(--teal); font-weight:600; font-size:0.9rem;">
+            Independent Verifier Certificate (Outcome: {{ item.verification.get('outcome', 'checked') }})
+          </summary>
+          <pre style="white-space:pre-wrap; font-family:var(--fano-mono); font-size:0.82rem; color:#d5e0f2; margin-top:8px;">{{ item.verification | tojson(indent=2) }}</pre>
+        </details>
+        {% endif %}
+
+        <div style="margin-top:12px;">
+          <button class="steer-btn" style="border-color:var(--teal); color:var(--teal);" onclick="commentIns('{{ ins.id }}', 'endorse')">Endorse &amp; Deepen</button>
+          <button class="steer-btn" style="border-color:var(--gold); color:var(--gold);" onclick="commentIns('{{ ins.id }}', 'reconsider')">Reconsider</button>
+          <button class="steer-btn" style="border-color:var(--rose); color:var(--rose);" onclick="commentIns('{{ ins.id }}', 'dismiss')">Dismiss</button>
+          <span id="msg-{{ ins.id }}" style="font-size:0.86rem; color:var(--teal);"></span>
+        </div>
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+    {% endfor %}
+  </main>
+
+  <script>
+    async function boostSeed(pid, sid) {
+      const r = await fetch('/api/research/steer', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({project_id: pid, target_id: sid, action: 'deepen'})
+      });
+      const j = await r.json();
+      document.getElementById('boostMsg').textContent = j.ok ? 'Boosted to Priority 10!' : (j.error || 'Error');
+    }
+    async function commentIns(iid, type) {
+      const r = await fetch('/api/insights/' + encodeURIComponent(iid) + '/comment', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({type, content: 'Steered from Seed Debate Inspector: ' + type})
+      });
+      const j = await r.json();
+      document.getElementById('msg-' + iid).textContent = j.ok ? `Recorded '${type}'.` : (j.error || 'Error');
+    }
+  </script>
+</body>
+</html>
