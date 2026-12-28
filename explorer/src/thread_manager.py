@@ -109,6 +109,16 @@ class ThreadManager:
             pass
 
         prompt = build_exchange_prompt(project, thread, exchanges, role, seed)
+        if project.id == "fano-mathematics":
+            try:
+                from researcher.src.sadhguru_truths import retrieve_sadhguru_truths_prompt_block
+                sg_block = await retrieve_sadhguru_truths_prompt_block(
+                    self._store, project.id, (seed.text if seed else "") + " " + (exchanges[-1].response[:300] if exchanges else ""),
+                )
+                if sg_block:
+                    prompt = f"{prompt}\n\n{sg_block}"
+            except Exception:
+                pass
         response = await self._llm.send(backend, prompt, module="explorer")
 
         now = datetime.now(timezone.utc)

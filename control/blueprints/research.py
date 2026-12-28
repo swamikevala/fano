@@ -162,7 +162,7 @@ def list_findings():
     ]
     findings.sort(
         key=lambda f: (
-            0 if f.finding_type == "autopilot_discovery" else (1 if f.finding_type in ("established_theorem", "obstruction", "resonance_card") else 2),
+            0 if f.finding_type in ("autopilot_discovery", "sadhguru_truth") else (1 if f.finding_type in ("established_theorem", "obstruction", "resonance_card") else 2),
             -f.created_at.timestamp(),
         )
     )

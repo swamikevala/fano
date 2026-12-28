@@ -44,9 +44,10 @@ VerifierCallable = Callable[
 class InsightReviewTask(ConsensusTaskInterface):
     """Consensus task for reviewing an insight against project criteria."""
 
-    def __init__(self, insight: Insight, project: Project) -> None:
+    def __init__(self, insight: Insight, project: Project, illuminating_block: str = "") -> None:
         self._insight = insight
         self._project = project
+        self._illuminating_block = illuminating_block
 
     def get_prompt(
         self, round_num: int, prior_rounds: list[RoundResult], backend: str,
@@ -56,10 +57,12 @@ class InsightReviewTask(ConsensusTaskInterface):
             f"- {c.name} (weight {c.weight}): {c.description}"
             for c in self._project.evaluation_criteria
         )
+        sg_sec = f"\n{self._illuminating_block}\n\n" if self._illuminating_block else ""
         prompt = (
             "You are reviewing a proposed insight for a research project.\n\n"
             f"PROJECT GOAL: {self._project.goal}\n"
             f"PROJECT CONTEXT: {self._project.context}\n"
+            f"{sg_sec}"
             f"EVALUATION CRITERIA:\n{criteria_text}\n"
             f"EXPLORATION GUIDANCE: {self._project.exploration_guidance}\n\n"
             f"The insight to review:\n{self._insight.text}\n\n"
@@ -163,7 +166,16 @@ class ReviewPanel:
             }))
         except Exception:
             pass
-        task = InsightReviewTask(insight, project)
+        sg_block = ""
+        if project.id == "fano-mathematics":
+            try:
+                from researcher.src.sadhguru_truths import retrieve_sadhguru_truths_prompt_block
+                sg_block = await retrieve_sadhguru_truths_prompt_block(
+                    self._store, project.id, insight.text, max_gems=2, max_excerpts=1,
+                )
+            except Exception:
+                sg_block = ""
+        task = InsightReviewTask(insight, project, illuminating_block=sg_block)
 
         try:
             result = await self._consensus.run(task)

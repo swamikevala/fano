@@ -74,6 +74,13 @@
       <a class="side-link {% if current and current.slug == a.slug %}active{% endif %}" href="/wiki/{{ a.slug }}">◈ {{ a.title }}</a>
       {% endfor %}
 
+      {% if catalog.sadhguru_truths %}
+      <div class="side-group-title">✦ Sadhguru Truths &amp; Gems ({{ catalog.sadhguru_truths | length }})</div>
+      {% for a in catalog.sadhguru_truths %}
+      <a class="side-link {% if current and current.slug == a.slug %}active{% endif %}" href="/wiki/{{ a.slug }}">✦ {{ a.title }}</a>
+      {% endfor %}
+      {% endif %}
+
       <div class="side-group-title">Blinded Resonances ({{ catalog.resonances | length }})</div>
       {% for a in catalog.resonances %}
       <a class="side-link {% if current and current.slug == a.slug %}active{% endif %}" href="/wiki/{{ a.slug }}">⟡ {{ a.title }}</a>

@@ -173,10 +173,27 @@ async def build_wiki_catalog(store: StateStoreInterface, project_id: str) -> dic
         if src and src.domain == "private_local":
             continue
         raw_title = (src.title if src and src.title else (f.summary.splitlines()[0][:90] if f.summary else "Research Entry"))
-        clean_title = re.sub(r"^\[(?:Established Theorem|Verified Obstruction|Resonance Card)\]\s*", "", raw_title).strip()
+        clean_title = re.sub(r"^\[(?:Established Theorem|Verified Obstruction|Resonance Card|Sadhguru Truth)\]\s*", "", raw_title).strip()
         src_link = [{"id": src.id, "title": src.title or src.url, "url": src.url}] if src else []
 
-        if f.finding_type in ("established_theorem", "theorem"):
+        if f.finding_type == "sadhguru_truth":
+            sg_body = math_truncate(f.summary.strip(), 4500)
+            first_line = f.summary.splitlines()[0].replace("**Verbatim Sadhguru Gem:**", "").strip()
+            _register(WikiArticle(
+                slug=f"sg-{slugify(clean_title)}",
+                title=clean_title,
+                category="sadhguru_truth",
+                epistemic_badge="✦ Sadhguru Truth · Illuminating Gem",
+                badge_tone="gold",
+                layman_summary=math_truncate(first_line, 420),
+                significance="Axiomatic existential landmark from the 130+ page Sadhguru Excerpts corpus (sg-maths-excerpts.odt) — not debated; our mathematical models validate themselves against this structure.",
+                guide_markdown=f"### Illuminating Statement & Mathematical Model Lens\n\n{sg_body}",
+                proof_markdown="",
+                domain="sadhguru_truths",
+                order_key=150,
+                source_links=src_link,
+            ))
+        elif f.finding_type in ("established_theorem", "theorem"):
             plain, _, formal = f.summary.partition("\n\nFormal:")
             plain_clean = math_truncate(plain.strip(), 3500)
             formal_clean = math_truncate((formal.strip() or f.summary.strip()), 5000)
@@ -341,6 +358,7 @@ async def build_wiki_catalog(store: StateStoreInterface, project_id: str) -> dic
         "title_to_slug": title_to_slug,
         "spine": [a for a in sorted(articles.values(), key=lambda x: x.order_key) if a.category == "spine"],
         "hubs": [a for a in sorted(articles.values(), key=lambda x: x.order_key) if a.category == "hub"],
+        "sadhguru_truths": [a for a in articles.values() if a.category == "sadhguru_truth"],
         "theorems": [a for a in articles.values() if a.category == "theorem"],
         "obstructions": [a for a in articles.values() if a.category == "obstruction"],
         "resonances": [a for a in articles.values() if a.category == "resonance"],
