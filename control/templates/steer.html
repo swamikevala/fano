@@ -6,19 +6,21 @@
   <title>Steer &amp; Converse — Fano v3</title>
   {% include "_mathjax_head.html" %}
   <style>
-    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
-    body { margin: 0; font-family: Georgia, serif; background: var(--bg); color: var(--text); line-height: 1.6; }
-    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    :root { --bg: #0e121a; --card: #161c27; --border: #2c3649; --text: #f1f5fb; --muted: #b8c4d6; --gold: #ecc067; --teal: #5fd1c3; --rose: #ea7881; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--fano-sans); font-size: 16.5px; background: var(--bg); color: var(--text); line-height: 1.74; }
+    nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 15px 30px; background: #121722; border-bottom: 1px solid var(--border); }
     nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
-    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.95rem; font-weight: 500; }
     nav .links a.active, nav .links a:hover { color: var(--gold); }
-    main { max-width: 1000px; margin: 28px auto; padding: 0 24px 60px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 16px; }
-    button { background: #232c3d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 14px; cursor: pointer; font-family: system-ui, sans-serif; margin-right: 8px; }
+    main { max-width: 1020px; margin: 30px auto; padding: 0 24px 70px; }
+    h1, h2, h3 { color: #ffffff; letter-spacing: -0.012em; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 22px 26px; margin-bottom: 18px; }
+    button { background: #212a3b; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px 15px; font-size: 0.92rem; font-weight: 600; cursor: pointer; font-family: var(--fano-sans); margin-right: 8px; }
     button.deepen { border-color: var(--teal); color: var(--teal); }
     button.mis { border-color: var(--gold); color: var(--gold); }
     button.rest { border-color: var(--rose); color: var(--rose); }
-    input[type="text"] { width: 100%; background: #10141d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-top: 8px; }
+    input[type="text"] { width: 100%; background: #0f141e; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-family: var(--fano-sans); font-size: 0.95rem; margin-top: 10px; }
   </style>
 </head>
 <body>

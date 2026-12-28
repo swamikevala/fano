@@ -6,25 +6,25 @@
   <title>Set the Sankalpa — Fano v3</title>
   {% include "_mathjax_head.html" %}
   <style>
-    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
+    :root { --bg: #0e121a; --card: #161c27; --border: #2c3649; --text: #f1f5fb; --muted: #b8c4d6; --gold: #ecc067; --teal: #5fd1c3; --rose: #ea7881; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: Georgia, "Iowan Old Style", serif; background: var(--bg); color: var(--text); line-height: 1.6; }
-    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
-    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; letter-spacing: 0.03em; }
-    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    body { margin: 0; font-family: var(--fano-sans); font-size: 16px; background: var(--bg); color: var(--text); line-height: 1.7; }
+    nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 15px 30px; background: #121722; border-bottom: 1px solid var(--border); }
+    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; letter-spacing: 0.02em; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.95rem; font-weight: 500; }
     nav .links a.active, nav .links a:hover { color: var(--gold); }
-    main { max-width: 1100px; margin: 28px auto; padding: 0 24px 60px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 22px 26px; margin-bottom: 22px; }
-    h1, h2, h3 { margin-top: 0; color: #f6f8fc; font-weight: 600; }
-    .subtitle { color: var(--muted); font-family: system-ui, sans-serif; font-size: 0.95rem; }
-    textarea, input[type="text"], select { width: 100%; background: #10141d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 0.96rem; margin-top: 6px; }
-    .grid2 { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 20px; }
+    main { max-width: 1140px; margin: 28px auto; padding: 0 24px 70px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px 28px; margin-bottom: 22px; }
+    h1, h2, h3 { margin-top: 0; color: #ffffff; font-weight: 650; letter-spacing: -0.012em; }
+    .subtitle { color: var(--muted); font-size: 0.98rem; line-height: 1.6; }
+    textarea, input[type="text"], select { width: 100%; background: #0f141e; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 11px 13px; font-family: var(--fano-sans); font-size: 0.98rem; line-height: 1.6; margin-top: 6px; }
+    .grid2 { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 22px; }
     @media (max-width: 820px) { .grid2 { grid-template-columns: 1fr; } }
-    button { background: var(--gold); color: #12151c; border: none; border-radius: 6px; padding: 10px 18px; font-weight: 700; cursor: pointer; font-family: system-ui, sans-serif; }
-    button.secondary { background: #252e40; color: var(--text); }
-    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-family: system-ui, sans-serif; background: #232c3d; color: var(--teal); margin-right: 6px; }
-    .seed-row { border-top: 1px solid var(--border); padding: 11px 0; font-size: 0.95rem; }
-    .checklist li { list-style: none; padding: 6px 0; font-family: system-ui, sans-serif; font-size: 0.92rem; }
+    button { background: var(--gold); color: #12151c; border: none; border-radius: 7px; padding: 10px 18px; font-weight: 700; font-size: 0.94rem; cursor: pointer; font-family: var(--fano-sans); }
+    button.secondary { background: #252f42; color: var(--text); }
+    .pill { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 0.82rem; font-weight: 500; background: #222c3e; color: var(--teal); margin-right: 6px; }
+    .seed-row { border-top: 1px solid var(--border); padding: 13px 0; font-size: 0.98rem; line-height: 1.68; }
+    .checklist li { list-style: none; padding: 7px 0; font-size: 0.95rem; }
   </style>
 </head>
 <body>

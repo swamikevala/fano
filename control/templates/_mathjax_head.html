@@ -1,5 +1,39 @@
-<!-- MathOverflow-style MathJax 3 (TeX -> CHTML) + Mermaid + Math Prose Dark-Mode Typography -->
+<!-- Crisp Screen Typography (Inter + JetBrains Mono) + MathOverflow-style MathJax 3 (TeX -> CHTML) + Mermaid -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
+(function() {
+  try {
+    var savedScale = localStorage.getItem('fano_font_scale');
+    if (savedScale) document.documentElement.style.fontSize = savedScale + '%';
+  } catch (e) {}
+})();
+window.fanoAdjustFont = function(delta) {
+  try {
+    var cur = parseInt(localStorage.getItem('fano_font_scale') || '100', 10);
+    var next = delta === 0 ? 100 : Math.max(88, Math.min(130, cur + delta));
+    localStorage.setItem('fano_font_scale', String(next));
+    document.documentElement.style.fontSize = next + '%';
+    var lbl = document.getElementById('fano-font-pct');
+    if (lbl) lbl.textContent = next + '%';
+  } catch (e) {}
+};
+document.addEventListener('DOMContentLoaded', function() {
+  if (document.getElementById('fano-font-widget')) return;
+  var cur = '100';
+  try { cur = localStorage.getItem('fano_font_scale') || '100'; } catch (e) {}
+  var w = document.createElement('div');
+  w.id = 'fano-font-widget';
+  w.className = 'fano-font-widget';
+  w.title = 'Adjust reading font size across all screens';
+  w.innerHTML =
+    '<button type="button" onclick="window.fanoAdjustFont(-6)" aria-label="Smaller text">A&minus;</button>' +
+    '<button type="button" onclick="window.fanoAdjustFont(0)" id="fano-font-pct" aria-label="Reset text size">' + cur + '%</button>' +
+    '<button type="button" onclick="window.fanoAdjustFont(6)" aria-label="Larger text">A+</button>';
+  document.body.appendChild(w);
+});
+
 window.MathJax = {
   tex: {
     inlineMath: [['$', '$'], ['\\(', '\\)']],
@@ -13,7 +47,7 @@ window.MathJax = {
     skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml']
   },
   chtml: {
-    scale: 1.03,
+    scale: 1.07,
     mtextInheritFont: true
   },
   startup: {
@@ -84,45 +118,104 @@ document.addEventListener('toggle', function(ev) {
 <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js" async></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js" defer onload="if(window.mermaid){mermaid.initialize({startOnLoad:true,theme:'dark'});}"></script>
 <style>
+  :root {
+    --fano-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', Helvetica, Arial, sans-serif;
+    --fano-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
   mjx-container { color: inherit !important; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
   mjx-container[display="true"] {
     display: block !important;
-    margin: 14px 0 !important;
-    padding: 12px 16px;
-    background: rgba(16, 20, 29, 0.72);
-    border: 1px solid rgba(86, 199, 185, 0.22);
-    border-radius: 7px;
+    margin: 18px 0 !important;
+    padding: 14px 18px;
+    background: rgba(15, 20, 30, 0.78);
+    border: 1px solid rgba(86, 199, 185, 0.26);
+    border-radius: 8px;
     overflow-x: auto;
   }
-  .math-prose p { margin: 0 0 12px 0; }
-  .math-prose p:last-child { margin-bottom: 0; }
-  .math-prose h1, .math-prose h2, .math-prose h3, .math-prose h4 { margin: 16px 0 8px 0; color: #f6f8fc; }
-  .math-prose ul, .math-prose ol { margin: 8px 0 12px 22px; padding: 0; }
-  .math-prose li { margin-bottom: 5px; }
-  .math-prose blockquote {
-    margin: 12px 0; padding: 8px 14px;
-    border-left: 3px solid #e4b860;
-    background: rgba(25, 32, 48, 0.55);
-    color: #d6deed;
+  .math-prose {
+    font-family: var(--fano-sans);
+    font-size: 1.05rem;
+    line-height: 1.78;
+    color: #eef3fb;
+    letter-spacing: 0.004em;
   }
-  .math-prose table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.92rem; }
-  .math-prose th, .math-prose td { border: 1px solid #283142; padding: 7px 11px; text-align: left; }
-  .math-prose th { background: #121620; color: #e4b860; }
+  .math-prose p { margin: 0 0 15px 0; max-width: 78ch; }
+  .math-prose p:last-child { margin-bottom: 0; }
+  .math-prose h1, .math-prose h2, .math-prose h3, .math-prose h4 {
+    margin: 24px 0 10px 0;
+    color: #ffffff;
+    font-weight: 650;
+    line-height: 1.32;
+    letter-spacing: -0.012em;
+  }
+  .math-prose h2 { font-size: 1.38rem; }
+  .math-prose h3 { font-size: 1.18rem; color: #f3d08a; }
+  .math-prose ul, .math-prose ol { margin: 10px 0 16px 24px; padding: 0; max-width: 78ch; }
+  .math-prose li { margin-bottom: 8px; line-height: 1.74; }
+  .math-prose strong { color: #ffffff; font-weight: 600; }
+  .math-prose blockquote {
+    margin: 16px 0; padding: 12px 18px;
+    border-left: 3.5px solid #e4b860;
+    background: rgba(27, 35, 52, 0.65);
+    border-radius: 0 6px 6px 0;
+    color: #e2e9f5;
+    max-width: 78ch;
+  }
+  .math-prose table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 0.96rem; }
+  .math-prose th, .math-prose td { border: 1px solid #2e394d; padding: 9px 13px; text-align: left; }
+  .math-prose th { background: #131824; color: #ecc474; font-weight: 600; }
   .math-prose code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    background: rgba(16, 20, 29, 0.85);
+    font-family: var(--fano-mono);
+    background: rgba(16, 21, 32, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 0.88em;
-    color: #e4b860;
+    border-radius: 5px;
+    font-size: 0.89em;
+    color: #f0c978;
   }
   .math-prose pre {
-    background: #10141d;
-    border: 1px solid #283142;
-    border-radius: 6px;
-    padding: 12px 14px;
+    background: #0e131c;
+    border: 1px solid #2c364a;
+    border-radius: 8px;
+    padding: 14px 16px;
     overflow-x: auto;
+    line-height: 1.6;
   }
-  .math-prose pre code { background: transparent; padding: 0; color: #cfd8e8; }
-  .proof-room-body { margin-top: 12px; font-size: 0.94rem; }
+  .math-prose pre code { background: transparent; border: none; padding: 0; color: #dce5f4; }
+  .proof-room-body { margin-top: 14px; font-size: 0.98rem; }
+  .fano-font-widget {
+    position: fixed;
+    right: 16px;
+    bottom: 14px;
+    z-index: 9999;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: rgba(18, 23, 34, 0.92);
+    border: 1px solid #334057;
+    border-radius: 999px;
+    padding: 3px 5px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(6px);
+    font-family: var(--fano-sans);
+  }
+  .fano-font-widget button {
+    background: transparent;
+    color: #cbd5e6;
+    border: none;
+    border-radius: 999px;
+    padding: 4px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--fano-sans);
+    line-height: 1.2;
+  }
+  .fano-font-widget button:hover { background: #263146; color: #f3c96b; }
 </style>
