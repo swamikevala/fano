@@ -52,6 +52,33 @@ During autonomous background operation, `fano reflect` reads the structured JSON
       "source_review": "FANO-011-r1/read_verdict.txt#6",
       "summary": "Support dual Devanagari + IAST transliteration query expansion in FTS5 search_source_chunks.",
       "remedy": "Keep unicode61 categories 'L* N* Co M*' for exact Devanagari vowel signs and add optional IAST<->Devanagari query normalization."
+    },
+    {
+      "id": "EDGE-006",
+      "module": "explorer/src/thread_manager.py",
+      "severity": "low",
+      "status": "open",
+      "source_review": "FANO-014-r1/build_verdict.txt#1",
+      "summary": "Persist empty-extraction sequence watermark across mid-thread process restarts.",
+      "remedy": "Add optional last_extracted_sequence column on threads table so empty extractions survive process restart without re-extracting."
+    },
+    {
+      "id": "EDGE-007",
+      "module": "explorer/src/seed_manager.py",
+      "severity": "low",
+      "status": "open",
+      "source_review": "FANO-014-r1/build_verdict.txt#2",
+      "summary": "Feed live per-lineage token/allowance spend from SubscriptionPoolGovernor into LINEAGE_BUDGET_CAP.",
+      "remedy": "Record lineage_root_id on LLM calls in ExplorerEngine and update lineage_allowance_spent in graph metadata."
+    },
+    {
+      "id": "EDGE-008",
+      "module": "researcher/src/harvester.py",
+      "severity": "low",
+      "status": "open",
+      "source_review": "FANO-013-r1/build_verdict.txt#3",
+      "summary": "Add bounded archive streaming size caps in PriorWorkHarvester.scan_corpus_directory matching ExternalSourceDownloader.",
+      "remedy": "Enforce max_archive_entries and max_extracted_bytes when scanning .zip/.odt files in local corpora."
     }
   ]
 }

@@ -18,12 +18,12 @@ from shared.models import (
     StateStoreInterface, content_hash, generate_id,
 )
 
-_PRIVATE_NAME = "factorization_brief.md"
+_PRIVATE_NAMES = {"factorization_brief.md", "private_brief.md"}
 _TEXT = {".md", ".tex", ".txt"}
 
 
 def _is_private(name: str) -> bool:
-    return name.replace("\\", "/").split("/")[-1].casefold() == _PRIVATE_NAME
+    return name.replace("\\", "/").split("/")[-1].casefold() in _PRIVATE_NAMES
 
 
 def _yaml(path: str | Path) -> Any:
