@@ -400,8 +400,10 @@ class StateStore(StateStoreInterface):
             rows = await cur.fetchall()
         return [hydrate_section(dict(r)) for r in rows]
 
-    async def get_sections_establishing(self, concept_names: list[str]) -> list[Section]:
-        rows = await self._get_rows("sections")
+    async def get_sections_establishing(self, project_id: str, concept_names: list[str]) -> list[Section]:
+        rows = await self._get_rows(
+            "sections", "project_id=?", (project_id,), order="order_index ASC, id ASC",
+        )
         results = []
         for r in rows:
             establishes = _json_load(r["establishes"]) or []
@@ -409,8 +411,10 @@ class StateStore(StateStoreInterface):
                 results.append(hydrate_section(r))
         return results
 
-    async def get_sections_by_tags(self, tags: list[str], limit: int = 3) -> list[Section]:
-        rows = await self._get_rows("sections")
+    async def get_sections_by_tags(self, project_id: str, tags: list[str], limit: int = 3) -> list[Section]:
+        rows = await self._get_rows(
+            "sections", "project_id=?", (project_id,), order="order_index ASC, id ASC",
+        )
         results: list[Section] = []
         tag_set = set(tags)
         for r in rows:

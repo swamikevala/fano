@@ -82,7 +82,7 @@ class ContextBuilder:
         # 3. Sections establishing concepts this insight depends on
         if insight.tags:
             canonical_tags = [canonicalize(t) for t in insight.tags]
-            dep_sections = await self._store.get_sections_establishing(canonical_tags)
+            dep_sections = await self._store.get_sections_establishing(project.id, canonical_tags)
             for sec in dep_sections:
                 if sec.id not in seen_ids:
                     seen_ids.add(sec.id)
@@ -90,7 +90,7 @@ class ContextBuilder:
 
         # 4. Sections with overlapping tags
         if insight.tags:
-            tag_sections = await self._store.get_sections_by_tags(insight.tags, limit=3)
+            tag_sections = await self._store.get_sections_by_tags(project.id, insight.tags, limit=3)
             for sec in tag_sections:
                 if sec.id not in seen_ids:
                     seen_ids.add(sec.id)

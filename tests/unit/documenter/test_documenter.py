@@ -218,6 +218,39 @@ class TestPlanner:
 
 
 class TestProcessor:
+    @pytest.mark.parametrize(("local", "foreign"), [("alpha", "beta"), ("beta", "alpha")])
+    async def test_project_context_excludes_foreign_sections(self, store, event_bus, local, foreign):
+        from documenter.src.context import ContextBuilder
+        from documenter.src.processor import Processor
+        from shared.config import Config
+
+        raw_tag = "The Shared Topic"
+        # Only the dependency lookup matches the canonical form. Both matches
+        # predate the two unrelated sections selected by the recent lookup.
+        topics = ["shared_topic", raw_tag, "recent_one", "recent_two"]
+        for pid in (foreign, local):
+            await store.create_project(_project(pid))
+            for index, topic in enumerate(topics):
+                await store.create_section(_section(
+                    pid, order_index=index, establishes=[topic], content=f"MARK-{pid}-{index}",
+                ))
+
+        cfg = Config.__new__(Config)
+        cfg._data = {}
+        cfg._project = None
+        llm = _mock_llm()
+        processor = Processor(store, llm, _mock_consensus(), event_bus, ContextBuilder(store, cfg), cfg)
+        insight = _insight(local, tags=[raw_tag])
+        await store.create_insight(insight)
+        await processor.incorporate_insight(insight, _project(local))
+
+        llm.send.assert_awaited_once()
+        prompt = llm.send.await_args.args[1]
+        assert "CONTEXT (relevant existing sections):" in prompt
+        for index in range(len(topics)):
+            assert prompt.count(f"MARK-{local}-{index}") == 1
+        assert f"MARK-{foreign}-" not in prompt
+
     async def test_incorporate_insight_full_pipeline(self, loaded_store, event_bus):
         """Full pipeline: dedup -> prerequisites -> draft -> evaluate -> add."""
         from documenter.src.context import ContextBuilder

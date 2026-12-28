@@ -404,12 +404,46 @@ async def test_get_recent_sections(store: StateStore):
     assert len(recent) == 2
 
 
+@pytest.fixture
+async def matching_sections(store):
+    for pid in ("alpha", "beta"):
+        await store.create_project(_project(pid))
+        for suffix, index in [("a", 3), ("d", 2), ("c", 2), ("b", 1), ("x", 0)]:
+            await store.create_section(_section(
+                pid, sid=f"{pid}-{suffix}", order_index=index,
+                establishes=["other" if suffix == "x" else "shared"],
+            ))
+    return store
+
+
+async def test_establishing_project_isolation(matching_sections):
+    store = matching_sections
+    for pid in ("alpha", "beta"):
+        sections = await store.get_sections_establishing(pid, ["shared"])
+        assert [s.id for s in sections] == [f"{pid}-{key}" for key in "bcda"]
+        assert await store.get_sections_establishing(pid, ["missing"]) == []
+        assert await store.get_sections_establishing(pid, []) == []
+
+
+async def test_tag_project_isolation(matching_sections):
+    store = matching_sections
+    # All four alpha matches were inserted before the first beta match.
+    for pid in ("beta", "alpha"):
+        expected = [f"{pid}-{key}" for key in "bcda"]
+        sections = await store.get_sections_by_tags(pid, ["shared"])
+        assert [s.id for s in sections] == expected[:3]
+        for limit in (1, 4):
+            sections = await store.get_sections_by_tags(pid, ["shared"], limit=limit)
+            assert [s.id for s in sections] == expected[:limit]
+        assert await store.get_sections_by_tags(pid, ["missing"]) == []
+
+
 async def test_get_sections_establishing(store: StateStore):
     await store.create_project(_project())
     await store.create_section(_section(sid="sec-1", establishes=["concept_a", "concept_b"]))
     await store.create_section(_section(sid="sec-2", establishes=["concept_c"]))
 
-    results = await store.get_sections_establishing(["concept_a"])
+    results = await store.get_sections_establishing("proj-1", ["concept_a"])
     assert len(results) >= 1
     assert any(s.id == "sec-1" for s in results)
 
