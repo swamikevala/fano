@@ -8,12 +8,18 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from shared.errors import StoreError
+
 if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import Annotation, Insight, Project, Section, StateStoreInterface
 
 
 _ARTICLES = {"the", "a", "an"}
+
+
+def _is_nonblank_str(v: object) -> bool:
+    return isinstance(v, str) and bool(v.strip())
 
 
 def canonicalize(concept_name: str) -> str:
@@ -107,22 +113,45 @@ class ContextBuilder:
 
         Includes: goal, annotated section, adjacent sections, annotation content.
         """
-        parts: list[str] = [f"Research Goal: {project.goal}"]
+        if (not _is_nonblank_str(project.id)
+                or not _is_nonblank_str(annotation.id)
+                or not _is_nonblank_str(annotation.project_id)
+                or annotation.project_id != project.id):
+            raise StoreError("Annotation and project require matching nonblank identifiers")
+        if annotation.section_id is not None and not _is_nonblank_str(annotation.section_id):
+            raise StoreError("Annotation section_id must be None or a nonblank string")
 
-        if annotation.section_id:
-            section = await self._store.get_section(annotation.section_id)
-            if section:
-                parts.append(self._format_section(section))
-                # Get adjacent sections
+        section = None
+        ordered: list[Section] = []
+        async with self._store.transaction():
+            persisted_ann = await self._store.get_annotation(annotation.id)
+            if (persisted_ann is None
+                    or persisted_ann != annotation
+                    or persisted_ann.project_id != project.id):
+                raise StoreError("Annotation missing or modified before context assembly")
+            if annotation.section_id is not None:
+                section = await self._store.get_section(annotation.section_id)
+                if (section is None
+                        or not _is_nonblank_str(section.id)
+                        or section.project_id != project.id):
+                    raise StoreError("Annotation target section missing or belongs to another project")
                 all_sections = await self._store.list_sections(project.id)
-                ordered = sorted(all_sections, key=lambda s: s.order_index)
-                for i, s in enumerate(ordered):
-                    if s.id == section.id:
-                        if i > 0:
-                            parts.append(self._format_section(ordered[i - 1]))
-                        if i < len(ordered) - 1:
-                            parts.append(self._format_section(ordered[i + 1]))
-                        break
+                valid_sections = [
+                    s for s in all_sections
+                    if s.project_id == project.id and _is_nonblank_str(s.id)
+                ]
+                ordered = sorted(valid_sections, key=lambda s: (s.order_index, s.id))
+
+        parts: list[str] = [f"Research Goal: {project.goal}"]
+        if section is not None:
+            parts.append(self._format_section(section))
+            for i, s in enumerate(ordered):
+                if s.id == section.id:
+                    if i > 0:
+                        parts.append(self._format_section(ordered[i - 1]))
+                    if i < len(ordered) - 1:
+                        parts.append(self._format_section(ordered[i + 1]))
+                    break
 
         parts.append(f"Annotation: {annotation.content}")
         budget = self._max_tokens()

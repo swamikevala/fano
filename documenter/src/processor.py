@@ -9,13 +9,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from shared.errors import LLMError
+from shared.errors import LLMError, StoreError
 from shared.logging import get_logger
 from shared.models import (
     AnnotationStatus, AnnotationType, Concept, InsightStatus,
     Section, SectionStatus, Verdict, generate_id,
 )
-from documenter.src.annotations import AnnotationHandler
+from documenter.src.annotations import AnnotationHandler, _is_nonblank_str
 from documenter.src.context import canonicalize
 from documenter.src.prompts import DEDUP_CHECK, DRAFT_SECTION, REVISE_SECTION
 
@@ -155,41 +155,95 @@ class Processor:
             incorporated_at=now, incorporated_in_section=sid,
         )
 
+    def _validate_annotation_inputs(self, annotation: Annotation, project: Project) -> None:
+        if (not _is_nonblank_str(project.id)
+                or not _is_nonblank_str(annotation.id)
+                or not _is_nonblank_str(annotation.project_id)
+                or annotation.project_id != project.id):
+            raise StoreError("Annotation and project require matching nonblank identifiers")
+        if annotation.section_id is not None and not _is_nonblank_str(annotation.section_id):
+            raise StoreError("Annotation section_id must be None or a nonblank string")
+
+    async def _check_annotation_snapshot_in_tx(
+        self,
+        annotation: Annotation,
+        project: Project,
+        expected_section: Section | None = None,
+    ) -> tuple[Section | None, set[str]]:
+        persisted_ann = await self._store.get_annotation(annotation.id)
+        if (persisted_ann is None
+                or persisted_ann != annotation
+                or persisted_ann.project_id != project.id):
+            raise StoreError("Annotation missing or modified")
+        if annotation.section_id is None:
+            return None, set()
+        section = await self._store.get_section(annotation.section_id)
+        if (section is None
+                or not _is_nonblank_str(section.id)
+                or section.project_id != project.id):
+            raise StoreError("Annotation target section missing or belongs to another project")
+        if expected_section is not None and section != expected_section:
+            raise StoreError("Annotation target section modified")
+        protected = await AnnotationHandler(self._store, self._event_bus).get_protected_sections(project.id)
+        return section, protected
+
     async def address_annotation(self, annotation: Annotation, project: Project) -> None:
-        """Address a user annotation. Skips protected sections."""
+        """Address a user annotation with pre-delegation and commit snapshot revalidation."""
+        self._validate_annotation_inputs(annotation, project)
+
+        async with self._store.transaction():
+            section, protected = await self._check_annotation_snapshot_in_tx(annotation, project)
+
         if annotation.type == AnnotationType.PROTECTED:
             return
-        if annotation.section_id:
-            protected = await AnnotationHandler(self._store, self._event_bus).get_protected_sections(project.id)
-            if annotation.section_id in protected:
-                return
-        section = await self._store.get_section(annotation.section_id) if annotation.section_id else None
-        if not section:
+        if section is None or annotation.section_id in protected:
             return
 
         context = await self._ctx.build_for_annotation(annotation, project)
+
+        async with self._store.transaction():
+            _, protected = await self._check_annotation_snapshot_in_tx(
+                annotation, project, expected_section=section,
+            )
+        if section.id in protected:
+            return
+
         revision_resp = await self._llm.send("claude", REVISE_SECTION.format(
             goal=project.goal, section_title=section.title,
             section_content=section.content,
             annotation_content=annotation.content, context=context,
         ))
+
+        async with self._store.transaction():
+            _, protected = await self._check_annotation_snapshot_in_tx(
+                annotation, project, expected_section=section,
+            )
+        if section.id in protected:
+            return
+
         result = await self._consensus.run(task=None, backends=None)
         now = datetime.now(timezone.utc)
 
-        if result.verdict == Verdict.ACCEPT:
-            await self._store.update_section(section.id, content=revision_resp.text)
-            await self._store.update_annotation(
-                annotation.id, status=AnnotationStatus.RESOLVED,
-                resolved_at=now, attempt_count=annotation.attempt_count + 1,
-                last_attempted_at=now,
+        async with self._store.transaction():
+            _, latest_protected = await self._check_annotation_snapshot_in_tx(
+                annotation, project, expected_section=section,
             )
-        else:
-            new_att = annotation.attempt_count + 1
-            status = (AnnotationStatus.NEEDS_HUMAN_REVIEW if new_att >= self._max_ann_attempts()
-                      else AnnotationStatus.ATTEMPTED)
-            await self._store.update_annotation(
-                annotation.id, status=status, attempt_count=new_att, last_attempted_at=now,
-            )
+            if section.id in latest_protected:
+                return
+            if result.verdict == Verdict.ACCEPT:
+                await self._store.update_section(section.id, content=revision_resp.text)
+                await self._store.update_annotation(
+                    annotation.id, status=AnnotationStatus.RESOLVED,
+                    resolved_at=now, attempt_count=annotation.attempt_count + 1,
+                    last_attempted_at=now,
+                )
+            else:
+                new_att = annotation.attempt_count + 1
+                status = (AnnotationStatus.NEEDS_HUMAN_REVIEW if new_att >= self._max_ann_attempts()
+                          else AnnotationStatus.ATTEMPTED)
+                await self._store.update_annotation(
+                    annotation.id, status=status, attempt_count=new_att, last_attempted_at=now,
+                )
 
 
 def _parse_json(text: str) -> dict:

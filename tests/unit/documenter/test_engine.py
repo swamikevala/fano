@@ -52,7 +52,7 @@ def _project(pid: str = "proj-1") -> Project:
 
 def _annotation(aid: str | None = None, **kw) -> Annotation:
     defaults = dict(
-        id=aid or _gen_id(), project_id="proj-1",
+        id=aid or _gen_id(), project_id="proj-test",
         type=AnnotationType.COMMENT, section_id="sec-1",
         content="Please clarify this.", status=AnnotationStatus.OPEN,
         attempt_count=0, last_attempted_at=None,
