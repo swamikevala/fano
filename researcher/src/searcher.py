@@ -7,9 +7,9 @@ Full web search is Phase 6+.
 from __future__ import annotations
 
 import json
-import logging
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import SearchResult
 from researcher.src.prompts import SEARCH_SIMULATION
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import LLMClientInterface, ResearchDomain
 
-logger = logging.getLogger(__name__)
+logger = get_logger("researcher", "searcher")
 
 
 def _format_domains(domains: list[ResearchDomain]) -> str:
@@ -60,7 +60,7 @@ class SearchExecutor:
 
         resp = await self._llm.send(backend, prompt=prompt)
         if not resp.success:
-            logger.warning("Search simulation failed: %s", resp.error)
+            logger.warning("researcher.search.failed", error=resp.error)
             return []
 
         results = self._parse_results(resp.text)
@@ -84,5 +84,5 @@ class SearchExecutor:
                     ))
             return results
         except (json.JSONDecodeError, TypeError):
-            logger.warning("Failed to parse search results from LLM response")
+            logger.warning("researcher.search.parse_failed")
             return []

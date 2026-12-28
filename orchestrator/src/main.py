@@ -6,17 +6,17 @@ QuotaAllocator for budget tracking and RecoveryManager for crash recovery.
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
 
 from orchestrator.src.quota import QuotaAllocator
 from orchestrator.src.recovery import RecoveryManager
+from shared.logging import get_logger
 
 if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import EventBusInterface, ModuleInterface, StateStoreInterface
 
-logger = logging.getLogger(__name__)
+log = get_logger("orchestrator", "main")
 
 
 class Orchestrator:
@@ -47,7 +47,7 @@ class Orchestrator:
             raise ValueError(f"Module '{name}' already registered")
         self._modules.append(module)
         self._module_names.add(name)
-        logger.info("Module registered: %s", name)
+        log.info("orchestrator.module.registered", module_name=name)
 
     async def start(self) -> None:
         """Start the orchestrator and all registered modules.
@@ -60,7 +60,7 @@ class Orchestrator:
         """
         # 1. Initialize all modules
         for module in self._modules:
-            logger.info("Initializing module: %s", module.module_name)
+            log.info("orchestrator.module.initializing", module_name=module.module_name)
             await module.initialize()
 
         # 2. Run crash recovery
@@ -68,26 +68,26 @@ class Orchestrator:
 
         # 3. Start all modules
         for module in self._modules:
-            logger.info("Starting module: %s", module.module_name)
+            log.info("orchestrator.module.starting", module_name=module.module_name)
             await module.start()
 
         # 4 & 5. Initialize quota tracking (subscribes to events)
         await self._quota.initialize()
 
         self._started = True
-        logger.info("Orchestrator started with %d modules", len(self._modules))
+        log.info("orchestrator.started", module_count=len(self._modules))
 
     async def stop(self) -> None:
         """Stop all modules in reverse registration order. Save state."""
         for module in reversed(self._modules):
-            logger.info("Stopping module: %s", module.module_name)
+            log.info("orchestrator.module.stopping", module_name=module.module_name)
             await module.stop()
 
         # Record a checkpoint before shutting down
         await self._recovery.checkpoint()
 
         self._started = False
-        logger.info("Orchestrator stopped")
+        log.info("orchestrator.stopped")
 
     async def get_status(self) -> dict:
         """Return health status of all modules, quota usage, event stats."""
@@ -103,6 +103,12 @@ class Orchestrator:
             }
             if not health.healthy:
                 all_healthy = False
+                log.warning(
+                    "orchestrator.module.unhealthy",
+                    module_name=module.module_name,
+                    message=health.message,
+                    details=health.details,
+                )
 
         return {
             "healthy": all_healthy,

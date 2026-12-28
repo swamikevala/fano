@@ -6,17 +6,17 @@ and publishes system.budget.warning when a module crosses its alert threshold.
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import Event
 
 if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import EventBusInterface
 
-logger = logging.getLogger(__name__)
+logger = get_logger("orchestrator", "quota")
 
 
 class QuotaAllocator:
@@ -31,10 +31,7 @@ class QuotaAllocator:
         alert_pct: float = config.get("quotas.alert_at_percent", 80)
 
         total_weight = sum(weights.values()) or 1
-        self._budgets: dict[str, float] = {
-            mod: daily_budget * (w / total_weight)
-            for mod, w in weights.items()
-        }
+        self._budgets: dict[str, float] = {mod: daily_budget * (w / total_weight) for mod, w in weights.items()}
         self._alert_threshold: float = alert_pct / 100.0
         self._spend: dict[str, float] = {mod: 0.0 for mod in weights}
         self._warned: set[str] = set()
@@ -42,6 +39,7 @@ class QuotaAllocator:
     async def initialize(self) -> None:
         """Subscribe to LLM completion events to track spend."""
         self._event_bus.subscribe("llm.request.completed", self._on_llm_request)
+        logger.info("Quota: initialized", budgets=self._budgets, alert_threshold=self._alert_threshold)
 
     def get_remaining(self, module: str) -> float:
         """Return remaining budget in USD for this module today."""
@@ -75,8 +73,7 @@ class QuotaAllocator:
             self._spend[module] = 0.0
 
         self._spend[module] += cost
-
-        # Check if we've crossed the alert threshold for this module
+        logger.debug("Quota: spend tracked", module=module, cost_usd=cost, spent_usd=self._spend[module])
         budget = self._budgets.get(module, 0.0)
         if budget <= 0:
             return
@@ -84,16 +81,12 @@ class QuotaAllocator:
         spent_fraction = self._spend[module] / budget
         if spent_fraction >= self._alert_threshold and module not in self._warned:
             self._warned.add(module)
+            logger.warning("Quota: budget warning threshold crossed", module=module, spent_usd=self._spend[module], budget_usd=budget, percent_used=round(spent_fraction * 100, 1))
             warning_event = Event(
                 topic="system.budget.warning",
                 timestamp=datetime.now(timezone.utc),
                 source="orchestrator.quota",
-                payload={
-                    "module": module,
-                    "spent_usd": self._spend[module],
-                    "budget_usd": budget,
-                    "percent_used": round(spent_fraction * 100, 1),
-                },
+                payload={"module": module, "spent_usd": self._spend[module], "budget_usd": budget, "percent_used": round(spent_fraction * 100, 1)},
                 correlation_id=event.correlation_id,
             )
             await self._event_bus.publish(warning_event)

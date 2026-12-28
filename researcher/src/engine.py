@@ -7,10 +7,10 @@ finding extraction -> evidence linking.
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from shared.logging import get_logger
 from shared.models import (
     Event,
     Finding,
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
         StateStoreInterface,
     )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("researcher", "engine")
 
 
 class ResearcherEngine(ModuleInterface):
@@ -208,7 +208,7 @@ class ResearcherEngine(ModuleInterface):
             source, sr.snippet, project,
         )
         if score < min_trust:
-            logger.info("Source skipped (trust %d < %d): %s", score, min_trust, sr.url)
+            logger.info("researcher.source.skipped", score=score, min_trust=min_trust, url=sr.url)
             return []
         return await self._extractor.extract(
             source, sr.snippet, insight, project,

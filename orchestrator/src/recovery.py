@@ -7,14 +7,15 @@ let us minimize replay work on the next restart.
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+
+from shared.logging import get_logger
 
 if TYPE_CHECKING:
     from shared.models import EventBusInterface, StateStoreInterface
 
-logger = logging.getLogger(__name__)
+logger = get_logger("orchestrator", "recovery")
 
 CHECKPOINT_METRIC_NAME = "orchestrator.checkpoint"
 
@@ -40,12 +41,12 @@ class RecoveryManager:
         since = await self._get_last_checkpoint()
         if since is not None:
             logger.info(
-                "Recovery: replaying events since %s",
-                since.isoformat(),
+                "Recovery: replaying events since",
+                since_iso=since.isoformat(),
             )
             await self._event_bus.replay(since=since)
         else:
-            logger.info("Recovery: no checkpoint found, skipping replay")
+            logger.info("orchestrator.recovery.no_checkpoint")
 
         # Record a fresh checkpoint after recovery
         await self.checkpoint()
@@ -58,7 +59,7 @@ class RecoveryManager:
             name=CHECKPOINT_METRIC_NAME,
             value=now.timestamp(),
         )
-        logger.info("Recovery: checkpoint recorded at %s", now.isoformat())
+        logger.info("Recovery: checkpoint recorded at", now_iso=now.isoformat())
 
     async def _get_last_checkpoint(self) -> datetime | None:
         """Read the most recent checkpoint timestamp from the store."""

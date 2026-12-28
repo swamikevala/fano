@@ -6,16 +6,16 @@ Scans insights with status=transient_failure and either retries them
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import Event, InsightStatus
 
 if TYPE_CHECKING:
     from shared.models import EventBusInterface, StateStoreInterface
 
-logger = logging.getLogger(__name__)
+logger = get_logger("orchestrator", "scheduler")
 
 
 class RetryScheduler:
@@ -56,9 +56,9 @@ class RetryScheduler:
                     status=InsightStatus.SHELVED,
                 )
                 logger.info(
-                    "Insight %s shelved after %d transient failures",
-                    insight.id,
-                    insight.transient_failure_count,
+                    "orchestrator.scheduler.insight_shelved",
+                    insight_id=insight.id,
+                    failure_count=insight.transient_failure_count,
                 )
                 continue
 
@@ -72,10 +72,10 @@ class RetryScheduler:
             if elapsed < backoff_seconds:
                 # Not enough time has elapsed — skip
                 logger.debug(
-                    "Insight %s: %ds elapsed, need %ds backoff — skipping",
-                    insight.id,
-                    int(elapsed),
-                    backoff_seconds,
+                    "Insight skipped: backoff not elapsed",
+                    insight_id=insight.id,
+                    elapsed_seconds=int(elapsed),
+                    backoff_seconds=backoff_seconds,
                 )
                 continue
 
@@ -99,7 +99,7 @@ class RetryScheduler:
             await self._event_bus.publish(retry_event)
 
             logger.info(
-                "Insight %s retried (attempt %d)",
-                insight.id,
-                insight.transient_failure_count + 1,
+                "Insight retried",
+                insight_id=insight.id,
+                attempt=insight.transient_failure_count + 1,
             )

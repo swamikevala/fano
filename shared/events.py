@@ -11,17 +11,17 @@ Handler errors are logged and isolated — one failure never blocks others.
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import Event, EventBusInterface, EventHandler
 
 if TYPE_CHECKING:
     from shared.models import StateStoreInterface
 
-logger = logging.getLogger(__name__)
+logger = get_logger("shared", "__name__")
 
 
 def _compile_topic_pattern(pattern: str) -> re.Pattern[str]:
@@ -73,10 +73,7 @@ class EventBus(EventBusInterface):
         """Register *handler* to receive events matching *topic_pattern*."""
         regex = _compile_topic_pattern(topic_pattern)
         self._subscriptions.append(_Subscription(topic_pattern, regex, handler))
-        logger.debug(
-            "EventBus subscription added: pattern=%s",
-            topic_pattern,
-        )
+        logger.debug("shared.events.subscription_added", pattern=topic_pattern)
 
     def unsubscribe(self, topic_pattern: str, handler: EventHandler) -> None:
         """Remove a previously registered subscription."""
@@ -85,10 +82,7 @@ class EventBus(EventBusInterface):
             for s in self._subscriptions
             if not (s.pattern_str == topic_pattern and s.handler is handler)
         ]
-        logger.debug(
-            "EventBus subscription removed: pattern=%s",
-            topic_pattern,
-        )
+        logger.debug("shared.events.subscription_removed", pattern=topic_pattern)
 
     # ------------------------------------------------------------------ #
     # Publish
@@ -138,7 +132,7 @@ class EventBus(EventBusInterface):
                     await sub.handler(event)
                 except Exception:
                     logger.exception(
-                        "EventBus handler error: pattern=%s topic=%s",
-                        sub.pattern_str,
-                        event.topic,
+                        "shared.events.handler_error",
+                        pattern=sub.pattern_str,
+                        topic=event.topic,
                     )

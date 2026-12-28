@@ -7,7 +7,6 @@ CRITICAL: No hardcoded domain fallbacks.
 from __future__ import annotations
 
 import json
-import logging
 from typing import TYPE_CHECKING
 
 from researcher.src.prompts import (
@@ -15,12 +14,13 @@ from researcher.src.prompts import (
     QUESTION_GENERATION,
     QUESTION_GENERATION_FALLBACK,
 )
+from shared.logging import get_logger
 
 if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import Insight, LLMClientInterface, Project
 
-logger = logging.getLogger(__name__)
+logger = get_logger("researcher", "questions.generator")
 
 
 def _format_domains(project: Project) -> str:
@@ -112,5 +112,5 @@ class QuestionGenerator:
             if isinstance(parsed, list):
                 return [str(q) for q in parsed if isinstance(q, str)]
         except (json.JSONDecodeError, TypeError):
-            logger.warning("Failed to parse questions from LLM response")
+            logger.warning("researcher.questions.parse_failed", response_length=len(text))
         return []

@@ -7,10 +7,10 @@ Subscribes to events for insight incorporation and annotation handling.
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import (
     Event,
     HealthStatus,
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         StateStoreInterface,
     )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("documenter", "engine")
 
 
 class DocumenterEngine(ModuleInterface):

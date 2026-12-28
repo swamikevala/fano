@@ -587,6 +587,60 @@ class TestRenderer:
 
         assert "Please fix this" not in md
 
+    async def test_save_archives_when_content_changes(self, loaded_store, tmp_path):
+        """Changed content writes both main.md and a timestamped archive copy."""
+        from documenter.src.renderer import Renderer
+        from shared.config import Config
+
+        store = loaded_store
+        await store.create_section(_section(sid="s1", title="Updated", content="New body."))
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"document_dir": str(tmp_path)}}
+        cfg._project = None
+
+        renderer = Renderer(store, cfg)
+        project = _project()
+        output_dir = tmp_path / "document"
+        output_dir.mkdir()
+        (output_dir / "main.md").write_text("old content", encoding="utf-8")
+
+        fixed_now = datetime(2026, 4, 10, 12, 30, 45, tzinfo=timezone.utc)
+        with patch("documenter.src.renderer.datetime") as mock_datetime:
+            mock_datetime.now.return_value = fixed_now
+            await renderer.save(project, output_dir)
+
+        expected_md = await renderer.render(project)
+        archive_path = output_dir / "archive" / "document_20260410_123045.md"
+
+        assert (output_dir / "main.md").read_text(encoding="utf-8") == expected_md
+        assert archive_path.read_text(encoding="utf-8") == expected_md
+
+    async def test_save_skips_archive_when_content_is_unchanged(self, loaded_store, tmp_path):
+        """Unchanged content updates main.md without creating an archive copy."""
+        from documenter.src.renderer import Renderer
+        from shared.config import Config
+
+        store = loaded_store
+        await store.create_section(_section(sid="s1", title="Stable", content="Same body."))
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"document_dir": str(tmp_path)}}
+        cfg._project = None
+
+        renderer = Renderer(store, cfg)
+        project = _project()
+        output_dir = tmp_path / "document"
+
+        expected_md = await renderer.render(project)
+        output_dir.mkdir()
+        (output_dir / "main.md").write_text(expected_md, encoding="utf-8")
+
+        await renderer.save(project, output_dir)
+
+        assert (output_dir / "main.md").read_text(encoding="utf-8") == expected_md
+        assert not (output_dir / "archive").exists()
+
 
 # ── Canonicalization Tests ───────────────────────────────────
 
@@ -680,3 +734,169 @@ class TestTransaction:
         # Insight status should be unchanged (not INCORPORATED)
         updated = await store.get_insight("ins-rollback")
         assert updated.status == InsightStatus.ATTESTED
+
+
+# ── Tests: _parse_json fallback paths ────────────────────────────────────────
+
+class TestParseJsonFallback:
+    """Cover processor.py lines 176-177 (JSONDecodeError → safe fallback)."""
+
+    def test_parse_json_strips_markdown_fence(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('```json\n{"is_duplicate": true, "prerequisites": ["a"]}\n```')
+        assert result == {"is_duplicate": True, "prerequisites": ["a"], "concepts": []}
+
+    def test_parse_json_strips_plain_fence(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('```\n{"is_duplicate": false, "concepts": ["b", "c"]}\n```')
+        assert result == {"is_duplicate": False, "prerequisites": [], "concepts": ["b", "c"]}
+
+    def test_parse_json_passes_valid_json(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('{"is_duplicate": true, "prerequisites": ["x"]}')
+        assert result == {"is_duplicate": True, "prerequisites": ["x"], "concepts": []}
+
+    def test_parse_json_falls_back_on_malformed_json(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('not valid json at all')
+        assert result == {"is_duplicate": False, "prerequisites": [], "concepts": []}
+
+    def test_parse_json_falls_back_on_fence_with_malformed_content(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('```json\nbroken: json [[[\n```')
+        assert result == {"is_duplicate": False, "prerequisites": [], "concepts": []}
+
+    def test_parse_json_strips_fence_then_falls_back_on_malformed(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('```\ntrash content here\n```')
+        assert result == {"is_duplicate": False, "prerequisites": [], "concepts": []}
+
+    def test_parse_json_strips_whitespace(self):
+        from documenter.src.processor import _parse_json
+
+        result = _parse_json('  \n{"is_duplicate": true}  \n')
+        assert result == {"is_duplicate": True, "prerequisites": [], "concepts": []}
+
+    async def test_incorporate_non_transient_error_propagates(self, loaded_store, event_bus):
+        """Non-transient LLMError is re-raised, not swallowed (line 69)."""
+        from documenter.src.context import ContextBuilder
+        from documenter.src.processor import Processor
+        from shared.config import Config
+
+        store = loaded_store
+        llm = _mock_llm()
+        # Non-transient error: the `raise` at line 69
+        llm.send.side_effect = LLMError("auth failed", backend="claude", is_transient=False)
+        consensus = _mock_consensus()
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"context": {"max_tokens": 8000}, "max_disputes_before_shelve": 3}}
+        cfg._project = None
+
+        ctx_builder = ContextBuilder(store, cfg)
+        processor = Processor(store, llm, consensus, event_bus, ctx_builder, cfg)
+        project = _project()
+
+        ins = _insight(iid="ins-nontransient")
+        await store.create_insight(ins)
+
+        with pytest.raises(LLMError) as exc_info:
+            await processor.incorporate_insight(ins, project)
+        assert exc_info.value.is_transient is False
+
+    async def test_incorporate_creates_prerequisite_concepts(self, loaded_store, event_bus):
+        """Dedup returning prerequisites triggers concept creation (lines 88-90)."""
+        from documenter.src.context import ContextBuilder
+        from documenter.src.processor import Processor
+        from shared.config import Config
+
+        store = loaded_store
+        llm = _mock_llm()
+        # Dedup response includes a prerequisite not yet in the store
+        llm.send_structured.return_value = _make_llm_response(
+            '{"is_duplicate": false, "prerequisites": ["Euler characteristic"], "concepts": []}'
+        )
+        consensus = _mock_consensus(Verdict.ACCEPT)
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"context": {"max_tokens": 8000}, "max_disputes_before_shelve": 3}}
+        cfg._project = None
+
+        ctx_builder = ContextBuilder(store, cfg)
+        processor = Processor(store, llm, consensus, event_bus, ctx_builder, cfg)
+        project = _project()
+
+        ins = _insight(iid="ins-prereq")
+        await store.create_insight(ins)
+
+        await processor.incorporate_insight(ins, project)
+
+        # Concept should have been created for the prerequisite
+        concept = await store.get_concept("euler_characteristic", project.id)
+        assert concept is not None
+        assert concept.name == "Euler characteristic"
+
+    async def test_address_protected_annotation_type_skips(self, loaded_store, event_bus):
+        """Annotation with type PROTECTED returns early (line 138)."""
+        from documenter.src.context import ContextBuilder
+        from documenter.src.processor import Processor
+        from shared.config import Config
+
+        store = loaded_store
+        llm = _mock_llm()
+        consensus = _mock_consensus()
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"context": {"max_tokens": 8000}}}
+        cfg._project = None
+
+        ctx_builder = ContextBuilder(store, cfg)
+        processor = Processor(store, llm, consensus, event_bus, ctx_builder, cfg)
+        project = _project()
+
+        # Create the section FK needed before inserting annotation
+        await store.create_section(_section(sid="sec-protec"))
+        # PROTECTED type annotation — should return without calling LLM
+        ann = _annotation(aid="ann-protected", type=AnnotationType.PROTECTED, section_id="sec-protec")
+        await store.create_annotation(ann)
+
+        await processor.address_annotation(ann, project)
+
+        # No LLM call should have been made
+        llm.send.assert_not_called()
+
+        # No LLM call should have been made
+        llm.send.assert_not_called()
+
+    async def test_address_annotation_no_section_skips(self, loaded_store, event_bus):
+        """Annotation with no section_id returns early (line 145)."""
+        from documenter.src.context import ContextBuilder
+        from documenter.src.processor import Processor
+        from shared.config import Config
+
+        store = loaded_store
+        llm = _mock_llm()
+        consensus = _mock_consensus()
+
+        cfg = Config.__new__(Config)
+        cfg._data = {"documenter": {"context": {"max_tokens": 8000}}}
+        cfg._project = None
+
+        ctx_builder = ContextBuilder(store, cfg)
+        processor = Processor(store, llm, consensus, event_bus, ctx_builder, cfg)
+        project = _project()
+
+        # Annotation with no section_id — should return at line 145
+        ann = _annotation(aid="ann-nosection", section_id=None)
+        await store.create_annotation(ann)
+
+        await processor.address_annotation(ann, project)
+
+        # No LLM call should have been made
+        llm.send.assert_not_called()

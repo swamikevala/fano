@@ -7,9 +7,9 @@ URL + content_hash to avoid redundant re-evaluation.
 from __future__ import annotations
 
 import json
-import logging
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import (
     ConsensusTaskInterface,
     EvaluationCriterion,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
         StateStoreInterface,
     )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("researcher", "trust")
 
 
 def _trust_tier(score: int) -> str:

@@ -6,10 +6,10 @@ Extracts structured findings linked to both source and insight.
 from __future__ import annotations
 
 import json
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from shared.logging import get_logger
 from shared.models import Finding, generate_id
 from researcher.src.prompts import FINDING_EXTRACTION
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from shared.config import Config
     from shared.models import Insight, LLMClientInterface, Project, Source
 
-logger = logging.getLogger(__name__)
+logger = get_logger("researcher", "extractor")
 
 
 class FindingExtractor:
@@ -48,7 +48,7 @@ class FindingExtractor:
 
         resp = await self._llm.send(backend, prompt=prompt)
         if not resp.success:
-            logger.warning("Finding extraction failed: %s", resp.error)
+            logger.warning("researcher.findings.extraction_failed", error=resp.error)
             return []
 
         raw_findings = self._parse_findings(resp.text)
@@ -80,5 +80,5 @@ class FindingExtractor:
                     if isinstance(f, dict) and "summary" in f
                 ]
         except (json.JSONDecodeError, TypeError):
-            logger.warning("Failed to parse findings from LLM response")
+            logger.warning("researcher.findings.parse_failed")
         return []

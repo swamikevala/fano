@@ -7,13 +7,14 @@ StateStore reads to JSON envelopes.
 
 from __future__ import annotations
 
-import logging
+import logging as _logging
 import os
 import sys
 import warnings
 from typing import TYPE_CHECKING
 
 from flask import Flask, jsonify
+from shared.logging import get_logger
 
 if TYPE_CHECKING:
     from shared.config import Config
@@ -30,15 +31,18 @@ if sys.platform == "win32":
     sys.unraisablehook = _quiet_unraisablehook
 
 
-class _StatusLogFilter(logging.Filter):
+logger = get_logger("control", "server")
+
+
+class _StatusLogFilter(_logging.Filter):
     _NOISY = ["/api/status", "/health"]
 
-    def filter(self, record: logging.LogRecord) -> bool:
+    def filter(self, record: _logging.LogRecord) -> bool:
         msg = record.getMessage()
         return not any(ep in msg for ep in self._NOISY)
 
 
-logging.getLogger("werkzeug").addFilter(_StatusLogFilter())
+_logging.getLogger("werkzeug").addFilter(_StatusLogFilter())
 
 
 # ── Application factory ─────────────────────────────────────

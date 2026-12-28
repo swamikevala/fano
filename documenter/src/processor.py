@@ -5,11 +5,11 @@ All multi-step operations run inside transactions for atomicity.
 from __future__ import annotations
 
 import json
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from shared.errors import LLMError
+from shared.logging import get_logger
 from shared.models import (
     AnnotationStatus, AnnotationType, Concept, InsightStatus,
     Section, SectionStatus, Verdict, generate_id,
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     )
     from documenter.src.context import ContextBuilder
 
-logger = logging.getLogger(__name__)
+logger = get_logger("documenter", "processor")
 
 
 class Processor:
@@ -175,7 +175,9 @@ def _parse_json(text: str) -> dict:
     if text.startswith("```"):
         lines = [l for l in text.split("\n") if not l.strip().startswith("```")]
         text = "\n".join(lines)
+    defaults = {"is_duplicate": False, "prerequisites": [], "concepts": []}
     try:
-        return json.loads(text)
+        result = json.loads(text)
+        return {**defaults, **result}
     except json.JSONDecodeError:
-        return {"is_duplicate": False, "prerequisites": [], "concepts": []}
+        return defaults
