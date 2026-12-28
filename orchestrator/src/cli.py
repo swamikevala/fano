@@ -1096,7 +1096,26 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
 
                         try:
                             t0 = time.perf_counter()
-                            cycle_summary = await orch.run_cycle(heartbeat_path=hb_file)
+
+                            async def _pulse_hb(c_num: int) -> None:
+                                while True:
+                                    await asyncio.sleep(45.0)
+                                    write_heartbeat(hb_file, {
+                                        "timestamp": time.time(),
+                                        "iso_time": datetime.now(timezone.utc).isoformat(),
+                                        "pid": os.getpid(),
+                                        "status": f"running_cycle_{c_num}",
+                                        "healthy": True,
+                                    })
+
+                            hb_task = asyncio.create_task(_pulse_hb(cycles + 1))
+                            try:
+                                cycle_summary = await asyncio.wait_for(
+                                    orch.run_cycle(heartbeat_path=hb_file),
+                                    timeout=float(config.get("daemon.max_cycle_duration_seconds", 2700)),
+                                )
+                            finally:
+                                hb_task.cancel()
                             cycles += 1
                             dlog.info(
                                 "daemon.cycle.completed",
