@@ -6,6 +6,7 @@ Implements LLMClientInterface from shared.models.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -14,6 +15,8 @@ from typing import Any
 
 import aiohttp
 
+from llm.src.cli_adapters import CLIBackendPool, RunStatus
+from orchestrator.src.quota import AccountSpec, SubscriptionPoolGovernor
 from shared.config import Config
 from shared.errors import LLMError
 from shared.logging import get_logger
@@ -132,12 +135,24 @@ class CostEstimator:
 
 
 class LLMClient(LLMClientInterface):
-    """OpenRouter API client implementing LLMClientInterface."""
+    """Route requests through OpenRouter or a subscription pool."""
 
-    def __init__(self, config: Config, event_bus: EventBusInterface) -> None:
+    def __init__(self, config: Config, event_bus: EventBusInterface,
+                 cli_pool: CLIBackendPool | None = None) -> None:
         self._config = config
         self._event_bus = event_bus
-        self._api_key = os.environ.get(config.get("llm.api_key_env", "OPENROUTER_API_KEY"), "")
+        if cli_pool is None and config.get("llm.transport", "openrouter") == "cli":
+            accounts = [AccountSpec(**spec) for spec in config.get("llm.cli_accounts", [])]
+            cli_pool = CLIBackendPool(SubscriptionPoolGovernor(accounts, setting_getter=config.get))
+        self._cli_pool = cli_pool
+        self._families = {
+            "claude": "claude", "chatgpt": "codex", "codex": "codex",
+            "gemini": "gemini", "agy": "gemini",
+            **config.get("llm.backend_families", {}),
+        }
+        self._api_key = ""
+        if cli_pool is None:
+            self._api_key = os.environ.get(config.get("llm.api_key_env", "OPENROUTER_API_KEY"), "")
         self._endpoint = config.get("llm.endpoint", "https://openrouter.ai/api/v1").rstrip("/")
         self._models: dict[str, str] = dict(config.get("llm.models", {}))
         self._default_timeout: int = int(config.get("llm.default_timeout_seconds", 30))
@@ -160,7 +175,7 @@ class LLMClient(LLMClientInterface):
     # -- Public API --------------------------------------------------------
 
     async def send(self, backend: str, prompt: str, **kwargs: object) -> LLMResponse:
-        """Send prompt to *backend* via OpenRouter.
+        """Send prompt to *backend* via the configured transport.
 
         Kwargs: module, temperature, max_tokens, timeout.
         """
@@ -173,7 +188,9 @@ class LLMClient(LLMClientInterface):
         )
 
     async def send_structured(self, backend: str, prompt: str, schema: dict, **kwargs: object) -> LLMResponse:
-        """Send prompt expecting JSON response. Adds response_format to API call."""
+        """Send prompt expecting a JSON response."""
+        if self._cli_pool is not None:
+            prompt += "\nReturn only JSON matching this schema: " + json.dumps(schema)
         return await self._do_send(
             backend=backend, prompt=prompt,
             module=str(kwargs.get("module", "unknown")),
@@ -204,6 +221,8 @@ class LLMClient(LLMClientInterface):
             raise LLMError(f"Circuit breaker open for {backend}", backend=backend, is_transient=True)
 
         model = self._models.get(backend, backend)
+        if self._cli_pool is not None:
+            return await self._send_cli(backend, model, module, prompt, timeout)
         last_error = ""
         total_attempts = 1 + self._max_retries
 
@@ -272,11 +291,35 @@ class LLMClient(LLMClientInterface):
             backend=backend, is_transient=True,
         )
 
+    async def _send_cli(self, backend, model, module, prompt, timeout) -> LLMResponse:
+        assert self._cli_pool is not None
+        family = self._families.get(backend, backend)
+        start = time.monotonic()
+        result = await self._cli_pool.run(family, prompt, timeout=timeout)
+        usage = result.usage
+        fields = {
+            "account_id": result.account_id,
+            "total_tokens": usage.total_tokens if usage else None,
+        }
+        if result.status != RunStatus.OK:
+            self._circuit_breaker.record_failure(backend)
+            error = f"CLI {family}: {result.status.value}"
+            await self._publish_failed(
+                backend, model, module, error, **fields,
+                prompt_tokens=usage.prompt_tokens if usage else None,
+                completion_tokens=usage.completion_tokens if usage else None,
+            )
+            raise LLMError(error, backend=backend, is_transient=True)
+        self._circuit_breaker.record_success(backend)
+        elapsed = (time.monotonic() - start) * 1000
+        await self._publish_completed(backend, model, module, elapsed, usage, **fields)
+        return LLMResponse(True, result.text, backend, model, usage, None)
+
     # -- Event helpers -----------------------------------------------------
 
     async def _publish_completed(
         self, backend: str, model: str, module: str,
-        elapsed_ms: float, token_usage: TokenUsage,
+        elapsed_ms: float, token_usage: TokenUsage | None, **fields,
     ) -> None:
         await self._event_bus.publish(Event(
             topic="llm.request.completed", timestamp=datetime.now(timezone.utc),
@@ -284,18 +327,19 @@ class LLMClient(LLMClientInterface):
             payload={
                 "backend": backend, "model": model, "module": module, "success": True,
                 "elapsed_ms": round(elapsed_ms, 1),
-                "prompt_tokens": token_usage.prompt_tokens,
-                "completion_tokens": token_usage.completion_tokens,
-                "estimated_cost_usd": token_usage.estimated_cost_usd,
+                "prompt_tokens": token_usage.prompt_tokens if token_usage else None,
+                "completion_tokens": token_usage.completion_tokens if token_usage else None,
+                "estimated_cost_usd": token_usage.estimated_cost_usd if token_usage else 0.0,
+                **fields,
             },
         ))
 
-    async def _publish_failed(self, backend: str, model: str, module: str, error: str) -> None:
+    async def _publish_failed(self, backend: str, model: str, module: str, error: str, **fields) -> None:
         await self._event_bus.publish(Event(
             topic="llm.request.failed", timestamp=datetime.now(timezone.utc),
             source="llm.client", correlation_id=str(uuid.uuid4()),
             payload={
                 "backend": backend, "model": model, "module": module,
-                "success": False, "error": error,
+                "success": False, "error": error, **fields,
             },
         ))

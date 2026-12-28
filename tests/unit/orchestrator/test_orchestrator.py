@@ -758,3 +758,53 @@ class TestOrchestratorIntegration:
         store.query_metrics.assert_awaited()
 
         await orch.stop()
+
+
+def test_structured_logger_reserved_keys(caplog):
+    from shared.logging import get_logger
+
+    error = None
+    try:
+        get_logger("test", "reserved").warning("evt", module="m", message="msg")
+    except KeyError as exc:
+        error = exc
+    assert error is None
+    record = caplog.records[-1]
+    assert (record.ctx_module, record.ctx_message) == ("m", "msg")
+    assert record.structured_data == {"module": "m", "message": "msg"}
+
+
+async def test_quota_tracks_estimated_cost_usd():
+    from orchestrator.src.quota import QuotaAllocator
+
+    bus = EventBus()
+    allocator = QuotaAllocator(_make_config(), bus)
+    await allocator.initialize()
+    await bus.publish(_make_event(
+        "llm.request.completed", {"module": "explorer", "estimated_cost_usd": 1.0}
+    ))
+    assert allocator.get_remaining("explorer") == pytest.approx(4.0)
+
+
+def test_structured_logger_preserves_existing_context(caplog):
+    from shared.logging import get_logger
+
+    get_logger("test", "collision").warning(
+        "evt", extra={"ctx_module": "original"}, module="m", asctime="time", structured_data="data"
+    )
+    record = caplog.records[-1]
+    assert record.ctx_module == "original" and record.ctx_ctx_module == "m"
+    assert record.ctx_asctime == "time" and record.ctx_structured_data == "data"
+    assert record.structured_data["structured_data"] == "data"
+
+
+async def test_quota_explicit_zero_precedes_estimate():
+    from orchestrator.src.quota import QuotaAllocator
+
+    bus = EventBus()
+    allocator = QuotaAllocator(_make_config(), bus)
+    await allocator.initialize()
+    await bus.publish(_make_event(
+        "llm.request.completed", {"module": "explorer", "cost_usd": 0, "estimated_cost_usd": 1.0}
+    ))
+    assert allocator.get_remaining("explorer") == pytest.approx(5.0)

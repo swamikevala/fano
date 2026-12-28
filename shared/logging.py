@@ -10,6 +10,11 @@ from __future__ import annotations
 import logging as _logging
 
 
+_RESERVED = set(vars(_logging.LogRecord("", 0, "", 0, "", (), None))) | {
+    "message", "asctime", "structured_data",
+}
+
+
 class _StructuredLogger(_logging.Logger):
     """Logger subclass that accepts structured keyword arguments."""
 
@@ -25,8 +30,12 @@ class _StructuredLogger(_logging.Logger):
         **kwargs: object,
     ) -> None:
         if kwargs:
-            extra = extra or {}
-            extra.update(kwargs)
+            extra = dict(extra or {})
+            extra["structured_data"] = dict(kwargs)
+            for key, value in kwargs.items():
+                while key in _RESERVED or key in extra:
+                    key = f"ctx_{key}"
+                extra[key] = value
         super()._log(
             level, msg, args,
             exc_info=exc_info,
