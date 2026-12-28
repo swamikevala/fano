@@ -9,6 +9,7 @@ from dataclasses import asdict
 from flask import Blueprint, request
 
 from control.async_utils import run_async
+from control.math_render import math_truncate
 from orchestrator.src.main import Orchestrator
 from orchestrator.src.touchstone import TouchstoneLadder
 from shared.errors import StoreError
@@ -16,7 +17,17 @@ from shared.events import EventBus
 from shared.graph import HARD_EDGE_KINDS, KnowledgeGraph
 from shared.store import StateStore
 
-from .helpers import check_project_access, err, get_config, get_store, ok, publish_event, serialize
+from .helpers import (
+    check_project_access,
+    err,
+    get_config,
+    get_store,
+    ok,
+    ok_list,
+    paginate,
+    publish_event,
+    serialize,
+)
 
 bp = Blueprint("research_v2", __name__, url_prefix="/api/research")
 
@@ -38,7 +49,26 @@ def list_findings():
             -f.created_at.timestamp(),
         )
     )
-    return ok([serialize(f) for f in findings])
+    total = len(findings)
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = max(1, min(request.args.get("limit", 25, type=int), 200))
+    full = request.args.get("full") == "1"
+    max_chars = max(120, min(request.args.get("summary_chars", 360, type=int), 10000))
+
+    items = []
+    for f in paginate(findings, offset, limit):
+        d = serialize(f)
+        raw_summary = f.summary or ""
+        if not full and len(raw_summary) > max_chars:
+            d["summary"] = math_truncate(raw_summary, max_chars)
+            d["summary_truncated"] = True
+            d["summary_total_chars"] = len(raw_summary)
+        else:
+            d["summary_truncated"] = False
+            d["summary_total_chars"] = len(raw_summary)
+        items.append(d)
+
+    return ok_list(items, total, offset, limit)
 
 
 @bp.route("/sources", methods=["GET"])
@@ -58,7 +88,11 @@ def list_sources():
             -s.created_at.timestamp(),
         )
     )
-    return ok([serialize(s) for s in sources])
+    total = len(sources)
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = max(1, min(request.args.get("limit", 30, type=int), 300))
+    page = paginate(sources, offset, limit)
+    return ok_list([serialize(s) for s in page], total, offset, limit)
 
 
 @bp.route("/request", methods=["POST"])

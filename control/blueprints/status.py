@@ -15,7 +15,7 @@ from flask import Blueprint, g, request
 from control.async_utils import run_async
 from shared.models import ProjectStatus
 
-from .helpers import err, get_config, get_store, ok, publish_event, serialize
+from .helpers import err, get_config, get_store, ok, ok_list, paginate, publish_event, serialize
 
 bp = Blueprint("status_v2", __name__, url_prefix="/api/status")
 
@@ -190,4 +190,9 @@ def events():
     store = get_store()
     topic = request.args.get("topic")
     rows = run_async(store.list_events(topic=topic))
-    return ok([serialize(e) for e in rows])
+    rows_newest = list(reversed(rows))
+    total = len(rows_newest)
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = max(1, min(request.args.get("limit", 25, type=int), 200))
+    page = paginate(rows_newest, offset, limit)
+    return ok_list([serialize(e) for e in page], total, offset, limit)

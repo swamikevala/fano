@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from control.math_render import math_truncate
 from shared.models import Finding, Insight, InsightStatus, Section, SectionStatus, Source, StateStoreInterface
 
 _WIKI_LINK_RE = re.compile(r"\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]")
@@ -177,45 +178,49 @@ async def build_wiki_catalog(store: StateStoreInterface, project_id: str) -> dic
 
         if f.finding_type in ("established_theorem", "theorem"):
             plain, _, formal = f.summary.partition("\n\nFormal:")
+            plain_clean = math_truncate(plain.strip(), 3500)
+            formal_clean = math_truncate((formal.strip() or f.summary.strip()), 5000)
             _register(WikiArticle(
                 slug=f"thm-{slugify(clean_title)}",
                 title=clean_title,
                 category="theorem",
                 epistemic_badge="Verified Theorem",
                 badge_tone="teal",
-                layman_summary=plain.strip(),
+                layman_summary=math_truncate(plain.strip(), 420),
                 significance="Established mathematical foundation from the verified Balanced Cube & Recognition corpus.",
-                guide_markdown=f"### Intuitive Picture\n\n{plain.strip()}",
-                proof_markdown=formal.strip() or f.summary.strip(),
+                guide_markdown=f"### Intuitive Picture\n\n{plain_clean}",
+                proof_markdown=formal_clean,
                 domain=f.domain or "mathematics",
                 order_key=200,
                 source_links=src_link,
             ))
         elif f.finding_type == "obstruction":
+            obs_body = math_truncate(f.summary.strip(), 4000)
             _register(WikiArticle(
                 slug=f"obs-{slugify(clean_title)}",
                 title=clean_title,
                 category="obstruction",
                 epistemic_badge="Boundary Obstruction",
                 badge_tone="rose",
-                layman_summary=f.summary.strip(),
+                layman_summary=math_truncate(f.summary.strip(), 420),
                 significance="Permanent counterexample / impossibility wall preventing wasted exploration down false paths.",
-                guide_markdown=f"### What Fails and Why (Boundary Wall)\n\n{f.summary.strip()}",
+                guide_markdown=f"### What Fails and Why (Boundary Wall)\n\n{obs_body}",
                 proof_markdown="",
                 domain="obstruction",
                 order_key=300,
                 source_links=src_link,
             ))
         elif f.finding_type == "resonance_card":
+            res_body = math_truncate(f.summary.strip(), 4000)
             _register(WikiArticle(
                 slug=f"res-{slugify(clean_title)}",
                 title=clean_title,
                 category="resonance",
                 epistemic_badge="Blinded Contemplative Resonance",
                 badge_tone="purple",
-                layman_summary=f.summary.splitlines()[0].replace("Skeleton:", "").strip(),
+                layman_summary=math_truncate(f.summary.splitlines()[0].replace("Skeleton:", "").strip(), 420),
                 significance="Cross-domain structural motif tested via authority-stripped adversarial refutation (heuristic bridge, not a proof by analogy).",
-                guide_markdown=f"### Structural Motif & Kill Condition\n\n{f.summary.strip()}",
+                guide_markdown=f"### Structural Motif & Kill Condition\n\n{res_body}",
                 proof_markdown="",
                 domain="contemplative_resonance",
                 order_key=400,

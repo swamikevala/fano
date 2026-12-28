@@ -27,13 +27,26 @@ window.MathJax = {
   }
 };
 
+window._fanoMathQueue = [];
+window._fanoMathTimer = null;
 window.typesetMath = function(rootEl) {
-  if (window.MathJax && typeof MathJax.typesetPromise === 'function') {
-    var targets = rootEl ? [rootEl] : undefined;
-    MathJax.typesetPromise(targets).catch(function(err) {
+  if (!window.MathJax || typeof MathJax.typesetPromise !== 'function') return;
+  var target = rootEl || document.body;
+  if (window._fanoMathQueue.indexOf(target) === -1) {
+    window._fanoMathQueue.push(target);
+  }
+  if (window._fanoMathTimer) clearTimeout(window._fanoMathTimer);
+  window._fanoMathTimer = setTimeout(function() {
+    var batch = window._fanoMathQueue.slice();
+    window._fanoMathQueue = [];
+    window._fanoMathTimer = null;
+    if (batch.indexOf(document.body) !== -1) {
+      batch = [document.body];
+    }
+    MathJax.typesetPromise(batch).catch(function(err) {
       console.warn('MathJax typeset warning:', err);
     });
-  }
+  }, 50);
 };
 
 window.mathSafeTruncate = function(str, maxLen) {

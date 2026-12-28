@@ -712,6 +712,26 @@ class TestResearch:
         body = resp.get_json()
         assert body["ok"] is True
         assert len(body["data"]) == 2
+        assert body["total"] == 2
+
+    def test_list_findings_truncates_large_manuscripts_by_default(self, client, store, loop):
+        project = _make_project()
+        loop.run_until_complete(store.create_project(project))
+        huge_summary = "Theorem ($X + Y + Z = 0$). " + ("A" * 200_000)
+        f = _make_finding(fid="find-huge", summary=huge_summary)
+        loop.run_until_complete(store.create_finding(f))
+
+        resp = client.get("/api/research/findings?project_id=proj-1&limit=10")
+        body = resp.get_json()
+        assert body["ok"] is True
+        assert body["data"][0]["summary_truncated"] is True
+        assert body["data"][0]["summary_total_chars"] == len(huge_summary)
+        assert len(body["data"][0]["summary"]) <= 450
+
+        full_resp = client.get("/api/research/findings?project_id=proj-1&full=1")
+        full_body = full_resp.get_json()
+        assert full_body["data"][0]["summary_truncated"] is False
+        assert len(full_body["data"][0]["summary"]) == len(huge_summary)
 
     def test_list_sources(self, client, store, loop):
         project = _make_project()

@@ -1401,6 +1401,8 @@ var state = {
   sources: [],
   findings: [],
   events: [],
+  totals: { seeds: 0, insights: 0, sources: 0, findings: 0 },
+  lastFingerprint: '',
   status: null,
   insightFilter: 'all',
   autoRefresh: true,
@@ -1410,13 +1412,17 @@ var state = {
 /* ================================================================
    API Client
    ================================================================ */
-function apiGet(url) {
+function apiGetEnvelope(url) {
   return fetch(url)
     .then(function(res) { return res.json(); })
     .then(function(json) {
       if (!json.ok) throw new Error(json.error || 'API error');
-      return json.data;
+      return json;
     });
+}
+
+function apiGet(url) {
+  return apiGetEnvelope(url).then(function(json) { return json.data; });
 }
 
 function apiPost(url, body) {
@@ -1520,37 +1526,84 @@ function loadProjects() {
     });
 }
 
-function loadAllData() {
+function loadAllData(forceRender) {
   if (!state.projectId) {
     renderAll();
     return Promise.resolve();
   }
 
   document.getElementById('error-banner').style.display = 'none';
-  var pid = state.projectId;
+  var pid = encodeURIComponent(state.projectId);
+  var srcLimit = Math.max(25, state.sources.length || 25);
+  var findLimit = Math.max(20, state.findings.length || 20);
 
   return Promise.all([
-    apiGet('/api/seeds?project_id=' + pid + '&limit=100').catch(function() { return []; }),
-    apiGet('/api/insights?project_id=' + pid + '&limit=100').catch(function() { return []; }),
+    apiGetEnvelope('/api/seeds?project_id=' + pid + '&limit=50').catch(function() { return {data: [], total: 0}; }),
+    apiGetEnvelope('/api/insights?project_id=' + pid + '&limit=36').catch(function() { return {data: [], total: 0}; }),
     apiGet('/api/document/sections?project_id=' + pid).catch(function() { return []; }),
     apiGet('/api/annotations?project_id=' + pid).catch(function() { return []; }),
-    apiGet('/api/research/sources?project_id=' + pid).catch(function() { return []; }),
-    apiGet('/api/research/findings?project_id=' + pid).catch(function() { return []; }),
-    apiGet('/api/status/events').catch(function() { return []; }),
+    apiGetEnvelope('/api/research/sources?project_id=' + pid + '&limit=' + srcLimit).catch(function() { return {data: [], total: 0}; }),
+    apiGetEnvelope('/api/research/findings?project_id=' + pid + '&limit=' + findLimit + '&summary_chars=320').catch(function() { return {data: [], total: 0}; }),
+    apiGetEnvelope('/api/status/events?limit=20').catch(function() { return {data: [], total: 0}; }),
     apiGet('/api/status').catch(function() { return null; })
   ]).then(function(results) {
-    state.seeds = results[0] || [];
-    state.insights = results[1] || [];
+    state.seeds = results[0].data || [];
+    state.insights = results[1].data || [];
     state.sections = results[2] || [];
     state.annotations = results[3] || [];
-    state.sources = results[4] || [];
-    state.findings = results[5] || [];
-    state.events = results[6] || [];
+    state.sources = results[4].data || [];
+    state.findings = results[5].data || [];
+    state.events = results[6].data || [];
     state.status = results[7] || null;
-    renderAll();
+    state.totals = {
+      seeds: typeof results[0].total === 'number' ? results[0].total : state.seeds.length,
+      insights: typeof results[1].total === 'number' ? results[1].total : state.insights.length,
+      sources: typeof results[4].total === 'number' ? results[4].total : state.sources.length,
+      findings: typeof results[5].total === 'number' ? results[5].total : state.findings.length
+    };
+
+    var fp = [
+      state.totals.seeds, state.totals.insights, state.sections.length,
+      state.annotations.length, state.totals.sources, state.totals.findings,
+      state.sources.length, state.findings.length,
+      (state.events[0] && state.events[0].timestamp) || '',
+      (state.insights[0] && state.insights[0].id) || '',
+      state.status ? state.status.weekly_allowance_pct + ':' + state.status.daemon_running : ''
+    ].join('|');
+
+    if (forceRender || fp !== state.lastFingerprint) {
+      state.lastFingerprint = fp;
+      renderAll();
+    }
   }).catch(function() {
     document.getElementById('error-banner').style.display = 'flex';
   });
+}
+
+function loadMoreSources() {
+  if (!state.projectId) return;
+  var pid = encodeURIComponent(state.projectId);
+  apiGetEnvelope('/api/research/sources?project_id=' + pid + '&offset=' + state.sources.length + '&limit=30')
+    .then(function(env) {
+      state.sources = state.sources.concat(env.data || []);
+      state.totals.sources = typeof env.total === 'number' ? env.total : state.sources.length;
+      renderSourcesTable();
+      renderSidebarCounts();
+    });
+}
+
+function loadMoreFindings() {
+  if (!state.projectId) return;
+  var pid = encodeURIComponent(state.projectId);
+  apiGetEnvelope('/api/research/findings?project_id=' + pid + '&offset=' + state.findings.length + '&limit=25&summary_chars=320')
+    .then(function(env) {
+      state.findings = state.findings.concat(env.data || []);
+      state.totals.findings = typeof env.total === 'number' ? env.total : state.findings.length;
+      renderFindingsCards();
+      renderSidebarCounts();
+      var el = document.getElementById('findings-cards');
+      if (el && typeof window.typesetMath === 'function') window.typesetMath(el);
+    });
 }
 
 /* ================================================================
@@ -1572,7 +1625,10 @@ function renderAll() {
   renderSidebarCounts();
   renderOverviewBadge();
   if (typeof window.typesetMath === 'function') {
-    window.typesetMath(document.body);
+    ['seeds-tbody', 'insights-grid', 'document-cards', 'sources-tbody', 'findings-cards'].forEach(function(id) {
+      var node = document.getElementById(id);
+      if (node) window.typesetMath(node);
+    });
   }
 }
 
@@ -1588,12 +1644,12 @@ function renderOverviewBadge() {
 function renderOverviewStats() {
   var el = document.getElementById('overview-stats');
   var stats = [
-    { value: state.seeds.length, label: 'Seeds' },
-    { value: state.insights.length, label: 'Insights' },
+    { value: state.totals.seeds || state.seeds.length, label: 'Seeds' },
+    { value: state.totals.insights || state.insights.length, label: 'Insights' },
     { value: state.sections.length, label: 'Sections' },
     { value: state.annotations.length, label: 'Annotations' },
-    { value: state.sources.length, label: 'Sources' },
-    { value: state.findings.length, label: 'Findings' }
+    { value: state.totals.sources || state.sources.length, label: 'Sources' },
+    { value: state.totals.findings || state.findings.length, label: 'Findings' }
   ];
   el.innerHTML = stats.map(function(s) {
     return '<div class="stat-card"><div class="value">' + s.value + '</div><div class="label">' + s.label + '</div></div>';
@@ -1652,9 +1708,6 @@ function renderActivityFeed() {
       '<div class="activity-time">' + formatRelative(evt.timestamp) + '</div>' +
       '</div>';
   }).join('');
-  if (typeof window.typesetMath === 'function') {
-    window.typesetMath(el);
-  }
 }
 
 /* ================================================================
@@ -1664,7 +1717,8 @@ function renderSeedsTable() {
   var el = document.getElementById('seeds-tbody');
   var badge = document.getElementById('seeds-badge');
   var active = state.seeds.filter(function(s) { return s.status === 'active'; }).length;
-  badge.textContent = state.seeds.length + ' total' + (active ? ' \u00b7 ' + active + ' active' : '');
+  var totalSeeds = state.totals.seeds || state.seeds.length;
+  badge.textContent = totalSeeds + ' total' + (state.seeds.length < totalSeeds ? ' (showing ' + state.seeds.length + ')' : '') + (active ? ' \u00b7 ' + active + ' active' : '');
 
   if (state.seeds.length === 0) {
     el.innerHTML = '<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 24px;">No seeds yet. Click "Add Seed" to create one.</td></tr>';
@@ -1719,6 +1773,8 @@ function filterInsights(status) {
   state.insightFilter = status;
   renderInsightFilters();
   renderInsightsGrid();
+  var el = document.getElementById('insights-grid');
+  if (el && typeof window.typesetMath === 'function') window.typesetMath(el);
 }
 
 function renderInsightsGrid() {
@@ -1792,9 +1848,6 @@ function renderInsightsGrid() {
       '</div>' +
       '</div>';
   }).join('');
-  if (typeof window.typesetMath === 'function') {
-    window.typesetMath(el);
-  }
 }
 
 /* ================================================================
@@ -1847,9 +1900,6 @@ function renderDocumentCards() {
       (conceptTags ? '<div class="concept-tags">' + conceptTags + '</div>' : '') +
       '</div>';
   }).join('');
-  if (typeof window.typesetMath === 'function') {
-    window.typesetMath(el);
-  }
 }
 
 /* ================================================================
@@ -1901,7 +1951,7 @@ function renderSourcesTable() {
     el.innerHTML = '<tr><td colspan="3" style="text-align:center; color: var(--text-muted); padding: 24px;">No sources yet.</td></tr>';
     return;
   }
-  el.innerHTML = state.sources.map(function(src) {
+  var rowsHtml = state.sources.map(function(src) {
     var trust = src.trust_score || 0;
     var cls = tierClass(trust);
     var isExt = src.url && (src.url.indexOf('http://') === 0 || src.url.indexOf('https://') === 0);
@@ -1915,12 +1965,20 @@ function renderSourcesTable() {
       '</div></td>' +
       '</tr>';
   }).join('');
+  var totalSrc = state.totals.sources || state.sources.length;
+  if (state.sources.length < totalSrc) {
+    rowsHtml += '<tr><td colspan="3" style="text-align:center; padding: 12px;">' +
+      '<button class="action-btn" onclick="loadMoreSources()">Load more sources (' + state.sources.length + ' of ' + totalSrc + ')</button></td></tr>';
+  }
+  el.innerHTML = rowsHtml;
 }
 
 function renderFindingsCards() {
   var el = document.getElementById('findings-cards');
   var badge = document.getElementById('research-badge');
-  badge.textContent = state.sources.length + ' sources \u00b7 ' + state.findings.length + ' findings';
+  var totalSrc = state.totals.sources || state.sources.length;
+  var totalFind = state.totals.findings || state.findings.length;
+  badge.textContent = totalSrc + ' sources \u00b7 ' + totalFind + ' findings';
 
   if (state.findings.length === 0) {
     el.innerHTML = '<div class="empty-state">No findings yet.</div>';
@@ -1928,11 +1986,13 @@ function renderFindingsCards() {
   }
 
   var typeColors = {
+    autopilot_discovery: 'var(--green)', established_theorem: 'var(--cyan)',
+    obstruction: 'var(--red)', resonance_card: 'var(--purple)',
     corroboration: 'var(--blue)', extension: 'var(--cyan)',
     context: 'var(--purple)', caution: 'var(--orange)', contradiction: 'var(--red)'
   };
 
-  el.innerHTML = state.findings.map(function(f) {
+  var cardsHtml = state.findings.map(function(f) {
     var conf = f.confidence || 0;
     var filledCount = Math.round(conf * 5);
     var cls = tierClass(conf);
@@ -1941,6 +2001,9 @@ function renderFindingsCards() {
       dots += '<div class="conf-dot' + (i < filledCount ? ' filled' + (cls !== 'high' ? ' ' + cls : '') : '') + '"></div>';
     }
     var typeColor = typeColors[f.finding_type] || 'var(--text-secondary)';
+    var srcLink = f.source_id
+      ? '<a href="/source/' + encodeURIComponent(f.source_id) + '" style="color:var(--text-link); margin-right:10px;">Read full source &rarr;</a>'
+      : '';
     return '<div class="finding-card">' +
       '<div class="finding-header">' +
       '<span class="finding-type" style="color: ' + typeColor + ';">' + esc(f.finding_type || 'unknown') + '</span>' +
@@ -1948,12 +2011,19 @@ function renderFindingsCards() {
       '<div class="conf-dots">' + dots + '</div>' +
       '<span class="conf-value">' + conf.toFixed(2) + '</span>' +
       '</div></div>' +
-      '<div class="finding-text">' + window.formatMathInlineJs(f.summary) + '</div>' +
-      '<div style="font-size: 11px; color: var(--text-muted);">' +
+      '<div class="finding-text">' + window.formatMathInlineJs(truncate(f.summary, 320)) + '</div>' +
+      '<div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;">' +
+      srcLink +
       (f.related_insight_id ? 'Related: ' + esc(shortId(f.related_insight_id)) : '') +
       (f.domain ? ' \u00b7 Domain: ' + esc(f.domain) : '') +
       '</div></div>';
   }).join('');
+
+  if (state.findings.length < totalFind) {
+    cardsHtml += '<div style="text-align:center; padding: 12px;">' +
+      '<button class="action-btn" onclick="loadMoreFindings()">Load more findings (' + state.findings.length + ' of ' + totalFind + ')</button></div>';
+  }
+  el.innerHTML = cardsHtml;
 }
 
 /* ================================================================
@@ -2007,20 +2077,17 @@ function renderEventLog() {
       '<span class="event-payload">' + esc(truncate(payload, 120)) + '</span>' +
       '</div>';
   }).join('');
-  if (typeof window.typesetMath === 'function') {
-    window.typesetMath(el);
-  }
 }
 
 /* ================================================================
    Sidebar Counts & Health
    ================================================================ */
 function renderSidebarCounts() {
-  document.getElementById('nav-seeds-count').textContent = state.seeds.length;
-  document.getElementById('nav-insights-count').textContent = state.insights.length;
+  document.getElementById('nav-seeds-count').textContent = state.totals.seeds || state.seeds.length;
+  document.getElementById('nav-insights-count').textContent = state.totals.insights || state.insights.length;
   document.getElementById('nav-document-count').textContent = state.sections.length;
   document.getElementById('nav-annotations-count').textContent = state.annotations.length;
-  document.getElementById('nav-research-count').textContent = state.sources.length + state.findings.length;
+  document.getElementById('nav-research-count').textContent = (state.totals.sources || state.sources.length) + (state.totals.findings || state.findings.length);
 
   var healthEl = document.getElementById('sidebar-health');
   if (!state.status || !state.status.modules) {
@@ -2198,7 +2265,9 @@ function setupAutoRefresh() {
 
 function startAutoRefresh() {
   stopAutoRefresh();
-  state.refreshTimer = setInterval(function() { loadAllData(); }, 30000);
+  state.refreshTimer = setInterval(function() {
+    if (!document.hidden) loadAllData(false);
+  }, 60000);
 }
 
 function stopAutoRefresh() {

@@ -56,8 +56,18 @@
       <h2 style="margin-top:0;">Extracted Findings &amp; Passages ({{ findings | length }})</h2>
       {% for f in findings %}
       <div class="chunk-box" id="finding-{{ loop.index0 }}">
-        <div class="chunk-loc">Type: {{ f.finding_type or 'passage' }} · Confidence: {{ '%.2f' | format(f.confidence) }}</div>
+        <div class="chunk-loc">Type: {{ f.finding_type or 'passage' }} · Confidence: {{ '%.2f' | format(f.confidence) }} · Length: {{ f.summary | length }} chars</div>
+        {% if (f.summary | length) > 12000 %}
+        <div>{{ (f.summary | math_truncate(12000)) | math_md }}</div>
+        <details style="margin-top:12px;">
+          <summary style="cursor:pointer; color:var(--gold); font-family:system-ui,sans-serif; font-weight:600;">
+            ▸ View full raw manuscript ({{ (f.summary | length) // 1024 }} KB — raw source view for instant rendering)
+          </summary>
+          <pre style="white-space:pre-wrap; max-height:520px; overflow-y:auto; background:#0b0e15; padding:14px; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; color:#cfd8e8; margin-top:10px;">{{ f.summary }}</pre>
+        </details>
+        {% else %}
         <div>{{ f.summary | math_md }}</div>
+        {% endif %}
       </div>
       {% endfor %}
     </div>
