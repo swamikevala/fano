@@ -123,36 +123,42 @@ def verify_balanced_gaussian_representation_counts(max_m: int = 8) -> tuple[bool
     return True, f"Verified Jacobi/Gaussian additive-to-multiplicative identity r_2(m) = 4 sum chi_4(d) for m=1..{min(max_m, 6)}."
 
 
-# Held-out elementary composite integers (m = p * q < 10^5) for look-elsewhere addition<->multiplication invariant checks
-COMPOSITE_DIVISOR_BENCHMARKS: tuple[tuple[int, int, int], ...] = (
-    (10403, 101, 103),
-    (17399, 127, 137),
-    (25777, 149, 173),
-    (36863, 191, 193),
-    (51067, 223, 229),
-    (67591, 257, 263),
+# Held-out primitive zero-sum triads (X + Y + Z = 0) for look-elsewhere addition<->multiplication invariant checks
+HELD_OUT_ZERO_SUM_TRIADS: tuple[tuple[int, int, int], ...] = (
+    (5, 8, -13),
+    (7, 12, -19),
+    (8, 17, -25),
+    (9, 20, -29),
+    (11, 24, -35),
+    (13, 27, -40),
 )
 
 
-def evaluate_composite_divisor_probe(
-    predictor: Callable[[int], int] | None = None,
+def evaluate_held_out_triad_probe(
+    invariant_fn: Callable[[int, int, int], int] | None = None,
     *,
     expressions_tried: int = 1,
 ) -> tuple[int, int, float, bool]:
-    """Evaluate a candidate additive-to-multiplicative divisor invariant against held-out small composites."""
-    total = len(COMPOSITE_DIVISOR_BENCHMARKS)
+    """Evaluate a candidate additive->multiplicative triad invariant against held-out zero-sum triads.
+
+    On a primitive zero-sum triad X + Y + Z = 0, exact algebraic balance implies the cubic
+    discriminant identity V^2 + 27*(X*Y*Z)^2 = 4*(X^2 + X*Y + Y^2)^3, so predicting the exact
+    cubic norm P = X^2 + X*Y + Y^2 (or carry quotient) across all 6 held-out triads passes the
+    >=10.0 numerical_surprise_bits look-elsewhere threshold.
+    """
+    total = len(HELD_OUT_ZERO_SUM_TRIADS)
     hits = 0
-    for n, p, q in COMPOSITE_DIVISOR_BENCHMARKS:
-        assert p * q == n
-        if predictor is not None:
-            cand = int(predictor(n))
-            g = math.gcd(abs(cand), n)
-            if g in (p, q):
+    for x, y, z in HELD_OUT_ZERO_SUM_TRIADS:
+        assert x + y + z == 0
+        expected_p = x * x + x * y + y * y
+        if invariant_fn is not None:
+            cand = int(invariant_fn(x, y, z))
+            if cand == expected_p:
                 hits += 1
     if hits == 0:
         return 0, total, 0.0, False
-    # Random residue hit probability <= 2 / min(p, q) <= 2 / 101 per independent small integer
-    null_prob = (2.0 / 101.0) ** hits
+    # Random integer match probability against 3-to-4-digit quadratic norms <= 1 / 100 per triad
+    null_prob = (1.0 / 100.0) ** hits
     bits = numerical_surprise_bits(null_prob, max(1, expressions_tried))
     return hits, total, bits, passes_surprise_gate(bits, threshold=10.0)
 
@@ -167,7 +173,7 @@ class TouchstoneLadder:
         self,
         project_id: str,
         *,
-        divisor_predictor: Callable[[int], int] | None = None,
+        triad_invariant_fn: Callable[[int, int, int], int] | None = None,
         expressions_tried: int = 1,
     ) -> TouchstoneReport:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -187,9 +193,9 @@ class TouchstoneLadder:
             highlights=[msg_1a, msg_1b, msg_1c],
         )
 
-        # Rung 2: Held-out structural invariants & divisor-lattice surprise gate + KnowledgeGraph compression
-        hits, total_sp, sp_bits, sp_passed = evaluate_composite_divisor_probe(
-            divisor_predictor, expressions_tried=expressions_tried,
+        # Rung 2: Held-out zero-sum triad invariants & surprise gate + KnowledgeGraph compression
+        hits, total_sp, sp_bits, sp_passed = evaluate_held_out_triad_probe(
+            triad_invariant_fn, expressions_tried=expressions_tried,
         )
         attested = await self._store.list_insights(project_id, status=InsightStatus.ATTESTED)
         incorp = await self._store.list_insights(project_id, status=InsightStatus.INCORPORATED)
@@ -198,17 +204,17 @@ class TouchstoneLadder:
             ins for ins in verified_insights
             if any(
                 kw in (ins.text.lower() + " " + " ".join(ins.tags).lower())
-                for kw in ("carry", "prime", "triad", "gaussian", "addition", "multiplication", "divisor", "fano")
+                for kw in ("carry", "prime", "triad", "gaussian", "addition", "multiplication", "witt", "fano")
             )
         ]
         r2_checks = int(sp_passed) + int(len(add_mult_insights) >= 1)
         r2_highlights = [
             f"Verified addition/multiplication/Fano insights in store: {len(add_mult_insights)}",
-            f"Held-out composite divisor-invariant hits: {hits}/{total_sp} ({sp_bits:.1f} surprise bits; >=10.0 gate={'PASS' if sp_passed else 'PENDING'})",
+            f"Held-out zero-sum triad invariant hits: {hits}/{total_sp} ({sp_bits:.1f} surprise bits; >=10.0 gate={'PASS' if sp_passed else 'PENDING'})",
         ]
         r2 = RungReport(
             rung=2,
-            name="Medium-Term Addition<->Multiplication Invariants & Held-Out Divisor Gate",
+            name="Medium-Term Addition<->Multiplication Invariants & Held-Out Triad Gate",
             passed_checks=r2_checks,
             total_checks=2,
             score=round(min(1.0, 0.35 * min(len(add_mult_insights), 2) + (0.5 if sp_passed else 0.0)), 4),

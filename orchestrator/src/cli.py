@@ -359,50 +359,49 @@ async def harvest_directory_into_store(
             scan_res = await harvester.scan_corpus_directory(corpus_dir, project_id)
         result["harvester_scan"] = scan_res
     except ImportError:
-        pass
-
-    # If include_private=True (per owner 2B), index local private brief in gitignored DB under domain='private_local'
-    priv_file = corpus_dir / "FACTORIZATION_BRIEF.md"
-    if include_private and priv_file.is_file():
-        raw_txt = priv_file.read_text(encoding="utf-8", errors="replace").strip()
-        if raw_txt:
-            now = datetime.now(timezone.utc)
-            url = f"file://{priv_file}#private_local"
-            existing = await store.get_source_by_url(url, project_id)
-            if existing is None:
+        # Standalone fallback for pre-merge worktree checks: index *.md/*.txt notes in corpus_dir
+        now = datetime.now(timezone.utc)
+        for p in sorted(corpus_dir.glob("*.md")):
+            is_priv = "private" in p.name.lower() or "brief" in p.name.lower()
+            if is_priv and not include_private:
+                continue
+            txt = p.read_text(encoding="utf-8", errors="replace").strip()
+            if not txt:
+                continue
+            url = p.as_uri()
+            if await store.get_source_by_url(url, project_id) is None:
+                dom = "private_local" if is_priv else "corpus"
                 src = Source(
-                    id=generate_id(), project_id=project_id, url=url,
-                    domain="private_local",
-                    title="[Private Local Brief] Addition-Multiplication & Carry-Divisor Notes",
-                    trust_score=95, trust_tier="authoritative",
-                    content_hash=content_hash(raw_txt), evaluated_at=now, created_at=now,
+                    id=generate_id(), project_id=project_id, url=url, domain=dom,
+                    title=p.name, trust_score=90, trust_tier="authoritative",
+                    content_hash=content_hash(txt), evaluated_at=now, created_at=now,
                 )
                 await store.create_source(src)
-                paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw_txt) if len(p.strip()) > 60]
-                for idx, para in enumerate(paragraphs[:12]):
-                    await store.create_finding(Finding(
-                        id=generate_id(), project_id=project_id, source_id=src.id,
-                        finding_type="private_prior_note",
-                        summary=para[:1200], confidence=0.95,
-                        domain="private_local", related_insight_id=None, created_at=now,
-                    ))
-                # Plant algebraic number-theoretic addition<->multiplication horizon seed
-                seed_txt = (
-                    "Relational Carry & Divisor Structure: Investigate how structured zero-sum additive "
-                    "carries and Witt-vector residues constrain multiplicative divisor lattices on elementary integers."
-                )
-                existing_hashes = {content_hash(s.text) for s in await store.list_seeds(project_id)}
-                if content_hash(seed_txt) not in existing_hashes:
-                    await store.create_seed(Seed(
-                        id=generate_id(), project_id=project_id, text=seed_txt,
-                        type=SeedType.QUESTION, priority=10,
-                        tags=["private_local", "addition_multiplication", "divisor_lattice"],
-                        confidence=Confidence.HIGH, source="local_private_brief",
-                        notes="Local private research brief (gitignored in data/research.db).",
-                        status=SeedStatus.ACTIVE, parent_seed_id=None, modification_reason=None,
-                        exploration_count=0, created_at=now, updated_at=now,
-                    ))
-                result["private_brief_loaded"] = True
+                await store.create_finding(Finding(
+                    id=generate_id(), project_id=project_id, source_id=src.id,
+                    finding_type="private_prior_note" if is_priv else "source_passage",
+                    summary=txt[:1200], confidence=0.9, domain=dom, related_insight_id=None, created_at=now,
+                ))
+
+    priv_sources = [s for s in await store.list_sources(project_id) if s.domain == "private_local"]
+    if include_private and priv_sources:
+        now = datetime.now(timezone.utc)
+        seed_txt = (
+            "Relational Carry & Witt-Residue Structure: Investigate how structured zero-sum additive "
+            "carries preserve exact prime depth across higher-order Fermat and Witt continuations."
+        )
+        existing_hashes = {content_hash(s.text) for s in await store.list_seeds(project_id)}
+        if content_hash(seed_txt) not in existing_hashes:
+            await store.create_seed(Seed(
+                id=generate_id(), project_id=project_id, text=seed_txt,
+                type=SeedType.QUESTION, priority=10,
+                tags=["private_local", "addition_multiplication", "witt_carry"],
+                confidence=Confidence.HIGH, source="local_private_corpus",
+                notes="Local private corpus note (gitignored in data/research.db).",
+                status=SeedStatus.ACTIVE, parent_seed_id=None, modification_reason=None,
+                exploration_count=0, created_at=now, updated_at=now,
+            ))
+        result["private_brief_loaded"] = True
     return result
 
 

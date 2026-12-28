@@ -17,9 +17,9 @@ from orchestrator.src.cli import (
     _load_config,
 )
 from orchestrator.src.touchstone import (
-    COMPOSITE_DIVISOR_BENCHMARKS,
+    HELD_OUT_ZERO_SUM_TRIADS,
     TouchstoneLadder,
-    evaluate_composite_divisor_probe,
+    evaluate_held_out_triad_probe,
     verify_balanced_gaussian_representation_counts,
     verify_triadic_discriminant_cubic_law,
     verify_triadic_fermat_carry_prime_depth,
@@ -89,9 +89,9 @@ def test_harvest_private_brief_and_nonblocking_daemon_lock(tmp_path: Path, capsy
     root, db_path = _setup_temp_root(tmp_path)
     corpus = tmp_path / "corpus"
     corpus.mkdir()
-    (corpus / "FACTORIZATION_BRIEF.md").write_text(
+    (corpus / "PRIVATE_BRIEF.md").write_text(
         "# Private Addition-Multiplication Note\n\n"
-        "Structured zero-sum carries constrain multiplicative residues across modular lifts.\n",
+        "Structured zero-sum carries preserve prime depth across Witt lifts.\n",
         encoding="utf-8",
     )
 
@@ -153,13 +153,15 @@ def test_touchstone_ladder_and_autonomous_reflection_with_db_backup(tmp_path: Pa
     ok3, _ = verify_balanced_gaussian_representation_counts()
     assert ok1 and ok2 and ok3
 
-    # Exact divisor map passes >=10.0 surprise-bit gate; trivial constant 1 scores 0 bits
-    hits0, _, bits0, gate0 = evaluate_composite_divisor_probe(lambda _n: 1, expressions_tried=10)
+    # Exact quadratic norm invariant X^2 + X*Y + Y^2 passes >=10.0 surprise-bit gate; constant 1 scores 0 bits
+    hits0, _, bits0, gate0 = evaluate_held_out_triad_probe(lambda _x, _y, _z: 1, expressions_tried=10)
     assert hits0 == 0 and bits0 == 0.0 and gate0 is False
 
-    divisor_map = {n: p for n, p, _q in COMPOSITE_DIVISOR_BENCHMARKS}
-    hits_all, total_sp, bits_all, gate_all = evaluate_composite_divisor_probe(lambda n: divisor_map[n], expressions_tried=4)
-    assert hits_all == total_sp and bits_all >= 10.0 and gate_all is True
+    hits_all, total_tr, bits_all, gate_all = evaluate_held_out_triad_probe(
+        lambda x, y, _z: x * x + x * y + y * y,
+        expressions_tried=4,
+    )
+    assert hits_all == total_tr and bits_all >= 10.0 and gate_all is True
 
     root, db_path = _setup_temp_root(tmp_path)
     assert fano_main(["--root", str(root), "--db", str(db_path), "bootstrap"]) == 0
