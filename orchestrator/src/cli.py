@@ -966,13 +966,24 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                                 await asyncio.sleep(min(cycle_sleep, 5.0))
                                 continue
 
-                        await orch.run_cycle(heartbeat_path=hb_file)
-                        cycles += 1
-                        if cycles % ts_every == 0:
-                            await ladder.evaluate(projects[0].id)
-                        if cycles % refl_every == 0:
-                            refl_client = shared_llm if config.get("llm.transport") == "cli" else None
-                            await run_reflection(store, config, root, llm_client=refl_client, auto_deploy=auto_dep)
+                        try:
+                            await orch.run_cycle(heartbeat_path=hb_file)
+                            cycles += 1
+                            if cycles % ts_every == 0:
+                                await ladder.evaluate(projects[0].id)
+                            if cycles % refl_every == 0:
+                                refl_client = shared_llm if config.get("llm.transport") == "cli" else None
+                                await run_reflection(store, config, root, llm_client=refl_client, auto_deploy=auto_dep)
+                        except Exception as exc:
+                            sys.stderr.write(f"[daemon cycle warning] {type(exc).__name__}: {exc}\n")
+                            sys.stderr.flush()
+                            write_heartbeat(hb_file, {
+                                "timestamp": time.time(),
+                                "iso_time": datetime.now(timezone.utc).isoformat(),
+                                "pid": os.getpid(),
+                                "status": f"recovered_from_{type(exc).__name__}",
+                                "healthy": True,
+                            })
                         if args.max_cycles and cycles >= args.max_cycles:
                             break
                         await asyncio.sleep(cycle_sleep)

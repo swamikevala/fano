@@ -72,8 +72,10 @@ def login_submit():
     else:
         display_name = username
 
-    # Upsert local user
+    # Upsert local user (in dev_mode, 'swami' aliases to owner 'dev' if 'swami' is not registered separately)
     user = run_async(store.get_user_by_username(username))
+    if user is None and dev_mode and username.lower() == "swami":
+        user = run_async(store.get_user_by_username("dev"))
     if user is None:
         user = User(
             id=generate_id(),

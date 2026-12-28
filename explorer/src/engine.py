@@ -128,15 +128,22 @@ class ExplorerEngine(ModuleInterface):
             await self._thread_mgr.run_exchange(thread, project)
             thread = await self._store.get_thread(thread.id)
 
-        # 4. Extract insights
-        insights = await self._extractor.extract(thread, project)
-        self._thread_mgr.mark_extracted(thread.id, thread.last_completed_sequence)
+        # 4. Extract insights (or drain backlog of unreviewed EXTRACTED insights first)
+        pending_extracted = await self._store.list_insights(project.id, status=InsightStatus.EXTRACTED)
+        if len(pending_extracted) >= 4:
+            insights = pending_extracted[:4]
+        else:
+            insights = await self._extractor.extract(thread, project)
+            self._thread_mgr.mark_extracted(thread.id, thread.last_completed_sequence)
 
-        # 5. Review each insight
+        # 5. Review each insight (isolating per-insight transient LLM failures)
         for insight in insights:
-            status = await self._review_panel.review(insight, project)
-            if status in (InsightStatus.DISPUTED, InsightStatus.INTERESTING):
-                await self._refinement.refine(insight, project, self._consensus)
+            try:
+                status = await self._review_panel.review(insight, project)
+                if status in (InsightStatus.DISPUTED, InsightStatus.INTERESTING):
+                    await self._refinement.refine(insight, project, self._consensus)
+            except Exception as exc:
+                log.warning("explorer.insight_review.transient_error", insight_id=insight.id, error=str(exc))
 
         # 6. Record exploration and check retirement
         await self._seed_mgr.record_exploration(seed.id)

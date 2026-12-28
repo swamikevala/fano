@@ -71,6 +71,8 @@ def ui_env(tmp_path: Path):
         created_at=now, updated_at=now,
     )))
 
+    import os
+    os.environ.setdefault("OPENROUTER_API_KEY", "test-key")
     cfg = Config.from_dict({
         "llm": {"api_key_env": "OPENROUTER_API_KEY", "models": {"claude": "c"}},
         "consensus": {"backends": ["claude"]},
