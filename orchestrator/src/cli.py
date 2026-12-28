@@ -702,8 +702,10 @@ def check_watchdog(
 
 
 def build_cron_line(root: Path, db_path: Path) -> str:
+    import pwd
+    real_home = pwd.getpwuid(os.getuid()).pw_dir
     return (
-        f"*/5 * * * * HOME={Path.home()} {sys.executable} -m orchestrator.src.cli "
+        f"*/5 * * * * cd {root} && HOME={real_home} PYTHONPATH={root} {sys.executable} -m orchestrator.src.cli "
         f"--root {root} --db {db_path} watchdog check --auto-restart >> {root / 'logs' / 'cron_watchdog.log'} 2>&1 # fano-v3-watchdog"
     )
 
