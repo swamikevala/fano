@@ -55,7 +55,7 @@ class RecoveryManager:
         """Record current timestamp as a checkpoint in the store."""
         now = datetime.now(timezone.utc)
         await self._store.record_metric(
-            project_id="__system__",
+            project_id=None,
             name=CHECKPOINT_METRIC_NAME,
             value=now.timestamp(),
         )

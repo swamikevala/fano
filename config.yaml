@@ -1,48 +1,114 @@
-# Research Project Assistant — Infrastructure Configuration
+# Fano v3 — Infrastructure & Multi-Subscription Pool Configuration
 # System-wide settings. Project-specific settings live in projects/*.yaml
 #
 # Environment variable overrides: FANO_<SECTION>__<KEY> (double underscore = dot)
-# Example: FANO_LLM__MODELS__GEMINI overrides llm.models.gemini
+# Example: FANO_LLM__TRANSPORT=cli switches LLMClient to local subscription CLI pools.
 
 llm:
+  transport: "openrouter"   # Default for offline/mock tests; set "cli" or FANO_LLM__TRANSPORT=cli for live CLI pools
   api_key_env: "OPENROUTER_API_KEY"
   endpoint: "https://openrouter.ai/api/v1"
+  backend_families:
+    chatgpt: "codex"
+    codex: "codex"
+    gemini: "gemini"
+    agy: "gemini"
+    claude: "claude"
+  cli_accounts:
+    - account_id: "codex"
+      family: "codex"
+      binary: "/home/swami/.local/bin/codex"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 28000000
+      five_hour_token_budget: 2500000
+    - account_id: "codex-b"
+      family: "codex"
+      binary: "/home/swami/.local/bin/codex-b"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 28000000
+      five_hour_token_budget: 2500000
+    - account_id: "agy"
+      family: "gemini"
+      binary: "/home/swami/.local/bin/agy"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 24000000
+      five_hour_token_budget: 2200000
+    - account_id: "agy-b"
+      family: "gemini"
+      binary: "/usr/local/bin/agy-b"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 24000000
+      five_hour_token_budget: 2200000
+    - account_id: "claude"
+      family: "claude"
+      binary: "/home/swami/.local/bin/claude"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 7000000
+      five_hour_token_budget: 550000
+    - account_id: "claude-b"
+      family: "claude"
+      binary: "/home/swami/.local/bin/claude-b"
+      home: "/home/swami"
+      tier: "primary"
+      weekly_token_budget: 7000000
+      five_hour_token_budget: 550000
+    - account_id: "claude-c"
+      family: "claude"
+      binary: "/home/swami/.local/bin/claude-c"
+      home: "/home/swami"
+      tier: "standby"
+      weekly_token_budget: 1500000
+      five_hour_token_budget: 150000
+    - account_id: "claude-d"
+      family: "claude"
+      binary: "/home/swami/.local/bin/claude-d"
+      home: "/home/swami"
+      tier: "standby"
+      weekly_token_budget: 1500000
+      five_hour_token_budget: 150000
   models:
-    gemini: "google/gemini-2.0-flash-thinking-exp-01-21"
-    chatgpt: "openai/gpt-4o"
+    gemini: "google/gemini-2.5-pro"
+    chatgpt: "openai/gpt-5-codex"
     claude: "anthropic/claude-sonnet-4-20250514"
     deepseek: "deepseek/deepseek-r1"
-  rate_limits:       # Requests per minute
-    gemini: 10
+  rate_limits:
+    gemini: 30
     chatgpt: 60
-    claude: 50
+    claude: 25
     deepseek: 10
   default_timeout_seconds: 300
   max_retries: 3
 
 consensus:
   backends: [gemini, chatgpt, claude]
-  max_rounds: 4
+  max_rounds: 3
   min_valid_responses: 2
   max_retries_per_backend: 2
   convergence_threshold: 0.7
-  decision_method: "majority"     # majority | supermajority | unanimous
+  decision_method: "majority"
   minimum_agreement: 0.66
 
 explorer:
   max_active_threads: 3
   min_exchanges_for_chunk: 4
   max_exchanges_per_thread: 12
+  max_refinement_rounds: 1
   thread_retirement:
     max_idle_hours: 48
-    max_reexplore_count: 3
+    max_reexplore_count: 4
   model_weights:
-    exploration: { gemini: 60, chatgpt: 40 }
+    exploration: { gemini: 50, chatgpt: 50 }
     critique: { gemini: 30, chatgpt: 70 }
-    synthesis: { claude: 60, chatgpt: 40 }
+    synthesis: { claude: 40, chatgpt: 40, gemini: 20 }
 
 documenter:
   document_dir: "data/document"
+  blind_reader_enabled: true
   work_allocation:
     new_material_percent: 70
     review_existing_percent: 30
@@ -52,20 +118,30 @@ documenter:
   max_disputes_before_shelve: 3
 
 researcher:
-  max_questions_per_insight: 10
-  max_searches_per_question: 5
-  max_findings_per_source: 20
-  idle_polling_interval_seconds: 300
+  max_questions_per_insight: 6
+  max_searches_per_question: 4
+  max_findings_per_source: 15
+  idle_polling_interval_seconds: 180
   trust:
     min_trust_score: 50
 
 quotas:
-  daily_budget_usd: 10.00
+  weekly_allowance_pct: 90
+  silence_days: 8
+  daily_budget_usd: 25.00
   per_module_weights:
     explorer: 50
     documenter: 35
     researcher: 15
-  alert_at_percent: 80
+  alert_at_percent: 85
+
+daemon:
+  cycle_interval_seconds: 45
+  touchstone_every_n_cycles: 4
+  reflect_every_n_cycles: 8
+  auto_deploy_reflections: true
+  git_checkpoint_push: false
+  max_heartbeat_age_seconds: 900
 
 logging:
   level: "INFO"
@@ -74,6 +150,7 @@ logging:
   backup_count: 10
 
 auth:
+  dev_mode: true
   ldap_server: "ldap://your-ad-server.company.com"
   ldap_domain: "COMPANY"
   secret_key: "change-me-in-production"

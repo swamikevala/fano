@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Steer &amp; Converse — Fano v3</title>
+  <style>
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
+    body { margin: 0; font-family: Georgia, serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a.active, nav .links a:hover { color: var(--gold); }
+    main { max-width: 1000px; margin: 28px auto; padding: 0 24px 60px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 16px; }
+    button { background: #232c3d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 14px; cursor: pointer; font-family: system-ui, sans-serif; margin-right: 8px; }
+    button.deepen { border-color: var(--teal); color: var(--teal); }
+    button.mis { border-color: var(--gold); color: var(--gold); }
+    button.rest { border-color: var(--rose); color: var(--rose); }
+    input[type="text"] { width: 100%; background: #10141d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a class="brand" href="/morning">FANO v3 · Mathematics of Recognition</a>
+    <div class="links">
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/map">Living Map</a>
+      <a class="active" href="/steer">Steer</a>
+      <a href="/document">Full Document</a>
+      <a href="/docs">Guide &amp; Docs</a>
+    </div>
+  </nav>
+  <main>
+    <h1>Steer the Exploration</h1>
+    <p style="color:var(--muted);">Nudge open frontiers without micromanaging: <strong>Deepen</strong> a fertile insight, let a rabbit hole <strong>Rest</strong>, or say <strong>"You Misunderstood Me"</strong> to sharpen the relational intuition.</p>
+    <p id="steerMsg" style="color:var(--teal); font-family:system-ui,sans-serif;"></p>
+
+    <h2>Active Seeds &amp; Open Forks</h2>
+    {% for s in seeds %}
+    <div class="card">
+      <div><strong>[{{ s.type.value | upper }} · P{{ s.priority }}]</strong> {{ s.text }}</div>
+      <input id="note-{{ s.id }}" type="text" placeholder="Optional clarification if misunderstood (e.g. 'Focus on clock-free encounters, not integer step speeds')">
+      <div style="margin-top:10px;">
+        <button class="deepen" onclick="sendSteer('{{ project.id }}', '{{ s.id }}', 'deepen')">Deepen</button>
+        <button class="rest" onclick="sendSteer('{{ project.id }}', '{{ s.id }}', 'rest')">Let This Rest</button>
+        <button class="mis" onclick="sendSteer('{{ project.id }}', '{{ s.id }}', 'misunderstood')">You Misunderstood Me</button>
+      </div>
+    </div>
+    {% endfor %}
+
+    <h2>Recent Insights Under Evaluation</h2>
+    {% for ins in insights %}
+    <div class="card">
+      <div><strong>[{{ ins.status.value | upper }}]</strong> {{ ins.text }}</div>
+      <div style="margin-top:10px;">
+        <button class="deepen" onclick="commentInsight('{{ ins.id }}', 'endorse')">Endorse &amp; Deepen</button>
+        <button class="mis" onclick="commentInsight('{{ ins.id }}', 'reconsider')">Reconsider</button>
+        <button class="rest" onclick="commentInsight('{{ ins.id }}', 'dismiss')">Dismiss</button>
+      </div>
+    </div>
+    {% endfor %}
+  </main>
+  <script>
+    async function sendSteer(pid, tid, action) {
+      const el = document.getElementById('note-' + tid);
+      const note = el ? el.value : '';
+      const r = await fetch('/api/research/steer', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({project_id:pid, target_id:tid, action, note})});
+      const j = await r.json();
+      document.getElementById('steerMsg').innerText = j.ok ? `Recorded '${action}' steering signal.` : j.error;
+    }
+    async function commentInsight(iid, type) {
+      const r = await fetch(`/api/insights/${iid}/comment`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type, content:`Human steering: ${type}`})});
+      const j = await r.json();
+      document.getElementById('steerMsg').innerText = j.ok ? `Insight marked '${type}'.` : j.error;
+    }
+  </script>
+</body>
+</html>
