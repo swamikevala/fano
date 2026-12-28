@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from control.server import create_app
-from orchestrator.src.cli import check_watchdog
+from orchestrator.src.cli import check_watchdog, select_next_project_weighted
 from shared.config import Config
 from shared.events import EventBus
 from shared.logging import summarize_operational_logs
@@ -102,5 +102,76 @@ def test_http_telemetry_and_diagnostics_endpoint(tmp_path: Path) -> None:
 
     summary = summarize_operational_logs(log_dir)
     assert summary["http"]["sampled_requests"] >= 2
+    loop.run_until_complete(store.close())
+    loop.close()
+
+
+def test_multi_project_weighted_scheduler_and_scoped_collaborator(tmp_path: Path) -> None:
+    loop = asyncio.new_event_loop()
+    db_path = tmp_path / "data" / "research.db"
+    db_path.parent.mkdir(parents=True)
+    store = StateStore(db_path)
+    loop.run_until_complete(store.connect())
+    now = datetime.now(timezone.utc)
+
+    owner = User(id="u-swami", username="swami", display_name="Swami", created_at=now)
+    sravanth = User(id="u-sravanth", username="sravanth", display_name="Sravanth", created_at=now)
+    loop.run_until_complete(store.create_user(owner))
+    loop.run_until_complete(store.create_user(sravanth))
+
+    for pid, name in [("fano-mathematics", "Fano Math"), ("black-holes-research", "Black Holes")]:
+        loop.run_until_complete(store.create_project(Project(
+            id=pid,
+            owner_id=None,
+            name=name,
+            goal=f"Goal for {name}",
+            context="",
+            evaluation_criteria=[EvaluationCriterion("rigor", "Soundness", 1.0)],
+            exploration_guidance="",
+            document_guidance="",
+            seed_modification_enabled=True,
+            seed_modification_require_approval=False,
+            research_domains=[],
+            status=ProjectStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )))
+
+    loop.run_until_complete(store.set_setting(
+        "quotas.project_allocations",
+        json.dumps({"fano-mathematics": 80, "black-holes-research": 20}),
+    ))
+
+    picks = []
+    for _ in range(5):
+        chosen, _ = loop.run_until_complete(select_next_project_weighted(store))
+        assert chosen is not None
+        picks.append(chosen.id)
+    assert picks.count("fano-mathematics") == 4
+    assert picks.count("black-holes-research") == 1
+
+    cfg = _minimal_cfg(db_path)
+    app = create_app(store=store, event_bus=EventBus(store=store), config=cfg)
+
+    collab_client = app.test_client()
+    with collab_client.session_transaction() as sess:
+        sess["user_id"] = sravanth.id
+        sess["user_role"] = "collaborator"
+        sess["allowed_projects"] = ["black-holes-research"]
+
+    projs_resp = collab_client.get("/api/projects")
+    assert [p["id"] for p in projs_resp.get_json()["data"]] == ["black-holes-research"]
+    assert collab_client.get("/api/projects/fano-mathematics").status_code == 403
+    assert collab_client.put("/api/status/project-allocations", json={"allocations": {"black-holes-research": 100}}).status_code == 403
+
+    owner_client = app.test_client()
+    with owner_client.session_transaction() as sess:
+        sess["user_id"] = owner.id
+        sess["user_role"] = "owner"
+    assert owner_client.put(
+        "/api/status/project-allocations",
+        json={"allocations": {"fano-mathematics": 75, "black-holes-research": 25}},
+    ).status_code == 200
+
     loop.run_until_complete(store.close())
     loop.close()

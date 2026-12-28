@@ -1548,7 +1548,10 @@ function loadProjects() {
         opt.textContent = p.name;
         sel.appendChild(opt);
       });
-      if (!state.projectId && state.projects.length > 0) {
+      var urlPid = new URLSearchParams(window.location.search).get('project_id') || '{{ active_nav_project_id or "" }}';
+      if (urlPid && state.projects.some(function(p) { return p.id === urlPid; })) {
+        state.projectId = urlPid;
+      } else if (!state.projectId && state.projects.length > 0) {
         state.projectId = state.projects[0].id;
       }
       sel.value = state.projectId;
@@ -2420,7 +2423,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
   document.getElementById('project-selector').addEventListener('change', function() {
     state.projectId = this.value;
-    loadAllData();
+    var u = new URL(window.location.href);
+    u.searchParams.set('project_id', this.value);
+    window.history.replaceState({}, '', u.toString());
+    loadAllData(true);
   });
 
   setupAutoRefresh();

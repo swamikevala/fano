@@ -1,0 +1,76 @@
+id: "black-holes-research"
+name: "Black Holes & Horizon Physics"
+goal: >-
+  Investigate the fundamental mathematical and physical structure of black hole
+  horizons, Kerr-Newman geometry, black hole thermodynamics, Hawking radiation
+  and information recovery, quasinormal ringdown spectra, and interior
+  singularity resolution — distilling deep, verifiable insights and clear
+  Companion-Guide explanations.
+context: >-
+  Collaborative theoretical physics & mathematical relativity workspace for
+  Sravanth and Swami. Emphasize both rigorous relativistic / quantum-gravitational
+  derivations and crystal-clear intuitive Companion-Guide exposition with
+  concrete physical thought experiments before dense tensor calculations.
+exploration_guidance: >-
+  Probe sharp mathematical connections between classical general relativity
+  (Kerr-Newman horizons, surface gravity, Penrose process, photon rings,
+  quasinormal modes) and quantum horizon physics (Bekenstein-Hawking entropy,
+  Page curve, island/extremal surface formulas, near-horizon AdS2 symmetries).
+  Test conjectures against concrete exact metrics (Schwarzschild, Kerr,
+  Reissner-Nordstrom, BTZ) and flag exact regime assumptions.
+document_guidance: >-
+  Write every Companion-Guide chapter with an intuitive physical and geometric
+  explanation first (layman-accessible intuition and significance), keeping
+  dense tensor proofs and derivations cleanly organized inside Proof Room sections.
+seed_modification_enabled: true
+seed_modification_require_approval: false
+
+evaluation_criteria:
+  - name: "rigor"
+    description: "Mathematical and physical soundness under stated metric and regime assumptions"
+    weight: 1.2
+  - name: "physical_insight"
+    description: "Depth of geometric or thermodynamic illumination of horizon physics"
+    weight: 1.1
+  - name: "unification"
+    description: "Connects classical horizon geometry, ringdown observables, and quantum entropy/information"
+    weight: 1.0
+  - name: "companion_clarity"
+    description: "Clarity of intuitive physical explanation alongside formal precision"
+    weight: 1.0
+
+research_domains:
+  - name: "event_horizon_and_kerr_geometry"
+    keywords: ["Kerr black hole", "event horizon", "surface gravity", "ergosphere", "near-horizon AdS2", "photon sphere"]
+    source_types: ["arxiv", "wikipedia"]
+  - name: "black_hole_thermodynamics_and_information"
+    keywords: ["Bekenstein-Hawking entropy", "Hawking radiation", "Page curve", "quantum extremal surface", "black hole information paradox"]
+    source_types: ["arxiv", "wikipedia"]
+  - name: "quasinormal_modes_and_gravitational_waves"
+    keywords: ["quasinormal modes", "black hole ringdown", "spectral instability", "Teukolsky equation", "gravitational wave echoes"]
+    source_types: ["arxiv", "wikipedia"]
+  - name: "singularity_resolution_and_quantum_gravity"
+    keywords: ["Penrose singularity theorem", "Cauchy horizon", "strong cosmic censorship", "regular black hole", "BTZ black hole"]
+    source_types: ["arxiv", "wikipedia"]
+
+starter_seeds:
+  - type: "question"
+    priority: 10
+    tags: ["thermodynamics", "entropy", "horizon"]
+    text: "What minimal geometric invariants of a dynamical apparent or event horizon govern Bekenstein-Hawking entropy production away from stationary equilibrium?"
+  - type: "question"
+    priority: 9
+    tags: ["kerr", "near_horizon", "extremal"]
+    text: "In near-extremal Kerr black holes, how does the emergent near-horizon NHEK / AdS2 conformal symmetry constrain observable photon-ring and ringdown signatures?"
+  - type: "conjecture"
+    priority: 9
+    tags: ["quasinormal_modes", "ringdown", "stability"]
+    text: "Small environmental perturbations of the effective potential shift high-overtone black hole quasinormal modes strongly while leaving time-domain ringdown observables stable over finite causal windows."
+  - type: "question"
+    priority: 9
+    tags: ["information_paradox", "page_curve", "islands"]
+    text: "How do semiclassical replica wormholes and quantum extremal surfaces reconcile unitary Page-curve entropy recovery with smooth horizon infall for low-energy observers?"
+  - type: "question"
+    priority: 8
+    tags: ["cauchy_horizon", "cosmic_censorship", "interior"]
+    text: "How do quantum stress-energy divergences at the inner Cauchy horizon of rotating or charged black holes enforce or modify strong cosmic censorship?"

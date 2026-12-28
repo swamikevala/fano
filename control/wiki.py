@@ -267,7 +267,32 @@ async def build_wiki_catalog(store: StateStoreInterface, project_id: str) -> dic
 
     # 4. Build Domain Hubs dynamically linking all matching articles!
     existing_list = list(articles.values())
-    for idx, hub in enumerate(DOMAIN_HUBS):
+    active_hubs = list(DOMAIN_HUBS)
+    if project_id != "fano-mathematics":
+        proj = await store.get_project(project_id)
+        if proj and proj.research_domains:
+            active_hubs = [
+                {
+                    "slug": f"hub-{slugify(rd.name)}",
+                    "title": rd.name.replace("_", " ").title(),
+                    "domain": rd.name,
+                    "summary": f"Thematic research hub for {rd.name.replace('_', ' ')} ({', '.join(rd.keywords[:6])}).",
+                    "keywords": ",".join(rd.keywords) if rd.keywords else rd.name.replace("_", ","),
+                }
+                for rd in proj.research_domains
+            ]
+        elif proj:
+            active_hubs = [
+                {
+                    "slug": f"hub-{slugify(proj.name)}",
+                    "title": f"{proj.name} — Core Synthesis Hub",
+                    "domain": "core",
+                    "summary": proj.goal[:360],
+                    "keywords": ",".join(re.findall(r"[a-zA-Z]{5,}", proj.goal.lower())[:10]),
+                }
+            ]
+
+    for idx, hub in enumerate(active_hubs):
         kws = [k.strip().lower() for k in hub["keywords"].split(",") if k.strip()]
         matching = [
             a for a in existing_list

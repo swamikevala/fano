@@ -409,6 +409,58 @@ async def harvest_directory_into_store(
     return result
 
 
+async def select_next_project_weighted(store: StateStore) -> tuple[Project | None, float]:
+    """Smooth Deficit Round-Robin (Weighted Fair Queuing) across all ACTIVE projects."""
+    active = await store.list_projects(status=ProjectStatus.ACTIVE)
+    if not active:
+        return None, 0.0
+    if len(active) == 1:
+        return active[0], 100.0
+
+    raw_alloc = await store.get_setting("quotas.project_allocations")
+    saved_alloc: dict[str, float] = {}
+    if raw_alloc:
+        try:
+            saved_alloc = {str(k): max(0.0, float(v)) for k, v in json.loads(raw_alloc).items()}
+        except (ValueError, AttributeError):
+            saved_alloc = {}
+
+    weights: dict[str, float] = {
+        p.id: saved_alloc.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0)
+        for p in active
+    }
+    eligible = [p for p in active if weights.get(p.id, 0.0) > 0.0]
+    if not eligible:
+        eligible = [active[0]]
+        weights[active[0].id] = 1.0
+
+    total_w = sum(weights[p.id] for p in eligible) or 1.0
+    raw_credits = await store.get_setting("daemon.project_credits")
+    credits: dict[str, float] = {}
+    if raw_credits:
+        try:
+            credits = {str(k): float(v) for k, v in json.loads(raw_credits).items()}
+        except (ValueError, AttributeError):
+            credits = {}
+
+    for p in eligible:
+        credits[p.id] = credits.get(p.id, 0.0) + (weights[p.id] / total_w)
+
+    chosen = max(eligible, key=lambda p: (credits.get(p.id, 0.0), weights.get(p.id, 0.0)))
+    credits[chosen.id] = round(credits.get(chosen.id, 0.0) - 1.0, 6)
+    await store.set_setting("daemon.project_credits", json.dumps(credits))
+
+    share_pct = round((weights[chosen.id] / total_w) * 100.0, 1)
+    return chosen, share_pct
+
+
+async def record_project_cycle_completion(store: StateStore, project_id: str) -> None:
+    raw_counts = await store.get_setting("daemon.project_cycle_counts")
+    counts: dict[str, int] = json.loads(raw_counts) if raw_counts else {}
+    counts[project_id] = int(counts.get(project_id, 0)) + 1
+    await store.set_setting("daemon.project_cycle_counts", json.dumps(counts))
+
+
 def build_full_orchestrator(
     store: StateStore,
     config: Config,
@@ -925,13 +977,104 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                 print(json.dumps({"ok": True, "updated": target}, indent=2, ensure_ascii=False))
                 return 0
 
+        if args.cmd == "project":
+            if args.proj_action == "list":
+                projs = await store.list_projects()
+                raw_alloc = await store.get_setting("quotas.project_allocations")
+                saved_alloc = json.loads(raw_alloc) if raw_alloc else {}
+                raw_cnt = await store.get_setting("daemon.project_cycle_counts")
+                cnts = json.loads(raw_cnt) if raw_cnt else {}
+                active_w = {
+                    p.id: max(0.0, float(saved_alloc.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0)))
+                    for p in projs if p.status == ProjectStatus.ACTIVE
+                }
+                tot_w = sum(active_w.values()) or 1.0
+                print(json.dumps([
+                    {
+                        "id": p.id,
+                        "name": p.name,
+                        "status": p.status.value,
+                        "weight": active_w.get(p.id, 0.0),
+                        "share_pct": round((active_w.get(p.id, 0.0) / tot_w) * 100.0, 1) if p.status == ProjectStatus.ACTIVE else 0.0,
+                        "cycles_completed": int(cnts.get(p.id, 0)),
+                    }
+                    for p in projs
+                ], indent=2))
+                return 0
+
+            if args.proj_action == "create":
+                if args.from_yaml:
+                    yp = Path(args.from_yaml).resolve()
+                    ydata = yaml.safe_load(yp.read_text(encoding="utf-8"))
+                    proj = _project_from_dict(ydata, owner_id=None)
+                else:
+                    proj = _project_from_dict({
+                        "id": args.id,
+                        "name": args.name,
+                        "goal": args.goal,
+                        "context": args.context or "",
+                    }, owner_id=None)
+                existing_p = await store.get_project(proj.id)
+                if existing_p is None:
+                    await store.create_project(proj)
+                if args.from_yaml:
+                    now = datetime.now(timezone.utc)
+                    seen_h = {content_hash(s.text) for s in await store.list_seeds(proj.id)}
+                    for sd in ydata.get("starter_seeds", []):
+                        h = content_hash(sd["text"])
+                        if h in seen_h:
+                            continue
+                        seen_h.add(h)
+                        await store.create_seed(Seed(
+                            id=generate_id(),
+                            project_id=proj.id,
+                            text=sd["text"],
+                            type=SeedType(sd.get("type", "question")),
+                            priority=int(sd.get("priority", 9)),
+                            tags=list(sd.get("tags", [])),
+                            confidence=Confidence.HIGH,
+                            source="project_bootstrap",
+                            notes=None,
+                            status=SeedStatus.ACTIVE,
+                            parent_seed_id=None,
+                            modification_reason=None,
+                            exploration_count=0,
+                            created_at=now,
+                            updated_at=now,
+                        ))
+                orch = Orchestrator(store=store, event_bus=EventBus(store=store), config=config)
+                g_stats = await orch.sync_knowledge_graph(proj.id)
+                print(json.dumps({"created_or_loaded": proj.id, "name": proj.name, "graph": g_stats}, indent=2))
+                return 0
+
+            if args.proj_action == "allocate":
+                raw_alloc = await store.get_setting("quotas.project_allocations")
+                alloc_map = json.loads(raw_alloc) if raw_alloc else {}
+                for pair in args.shares:
+                    if "=" not in pair:
+                        raise SystemExit(f"Expected project_id=percent, got: {pair}")
+                    pid, val_s = pair.split("=", 1)
+                    alloc_map[pid.strip()] = max(0.0, float(val_s))
+                if sum(alloc_map.values()) <= 0.0:
+                    raise SystemExit("Total allocation across projects must be > 0")
+                await store.set_setting("quotas.project_allocations", json.dumps(alloc_map))
+                await store.set_setting("daemon.project_credits", "{}")
+                tot = sum(alloc_map.values())
+                norm = {k: round((v / tot) * 100.0, 1) for k, v in alloc_map.items()}
+                print(json.dumps({"allocations": alloc_map, "normalized_share_pct": norm}, indent=2))
+                return 0
+
         if args.cmd == "user":
             from werkzeug.security import generate_password_hash
             raw_accts = await store.get_setting("auth.local_accounts")
             accts = json.loads(raw_accts) if raw_accts else {}
             if args.user_action == "list":
                 print(json.dumps({
-                    u: {"role": v.get("role"), "display_name": v.get("display_name")}
+                    u: {
+                        "role": v.get("role"),
+                        "display_name": v.get("display_name"),
+                        "allowed_projects": v.get("allowed_projects", ["*"]),
+                    }
                     for u, v in accts.items()
                 }, indent=2))
                 return 0
@@ -943,10 +1086,16 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
             if args.user_action == "set":
                 uname = args.username.strip().lower()
                 dname = args.display_name or args.username.strip()
+                raw_projs = (getattr(args, "projects", None) or "").strip()
+                if args.role == "owner" or not raw_projs or raw_projs == "*":
+                    allowed_projs = ["*"]
+                else:
+                    allowed_projs = [p.strip() for p in raw_projs.split(",") if p.strip()]
                 accts[uname] = {
                     "password_hash": generate_password_hash(args.password),
                     "role": args.role,
                     "display_name": dname,
+                    "allowed_projects": allowed_projs,
                 }
                 await store.set_setting("auth.local_accounts", json.dumps(accts))
                 existing_u = await store.get_user_by_username(uname)
@@ -957,7 +1106,7 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                         display_name=dname,
                         created_at=datetime.now(timezone.utc),
                     ))
-                print(json.dumps({"configured_user": uname, "role": args.role, "display_name": dname}))
+                print(json.dumps({"configured_user": uname, "role": args.role, "display_name": dname, "allowed_projects": allowed_projs}))
                 return 0
 
         if args.cmd == "allowance":
@@ -1009,10 +1158,22 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
             if not projects:
                 await bootstrap_project(store, config, proj_raw)
                 projects = await store.list_projects(status=ProjectStatus.ACTIVE)
-            config._project = projects[0]
+            explicit_pid = getattr(args, "project", None)
+            if explicit_pid:
+                chosen = await store.get_project(explicit_pid)
+                if chosen is None:
+                    raise SystemExit(f"Project not found: {explicit_pid}")
+                share_pct = 100.0
+            else:
+                chosen, share_pct = await select_next_project_weighted(store)
+                if chosen is None:
+                    chosen = projects[0]
+            config._project = chosen
             orch, _, _ = build_full_orchestrator(store, config)
             hb_path = _data_dir(config, root) / "heartbeat.json"
             summary = await orch.run_cycle(heartbeat_path=hb_path)
+            await record_project_cycle_completion(store, chosen.id)
+            summary["allocated_share_pct"] = share_pct
             print(json.dumps(summary, indent=2))
             return 0
 
@@ -1126,19 +1287,24 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
 
                         try:
                             t0 = time.perf_counter()
+                            chosen_proj, proj_share = await select_next_project_weighted(store)
+                            if chosen_proj is None:
+                                chosen_proj = projects[0]
+                            config._project = chosen_proj
 
-                            async def _pulse_hb(c_num: int) -> None:
+                            async def _pulse_hb(c_num: int, pid_name: str) -> None:
                                 while True:
                                     await asyncio.sleep(45.0)
                                     write_heartbeat(hb_file, {
                                         "timestamp": time.time(),
                                         "iso_time": datetime.now(timezone.utc).isoformat(),
                                         "pid": os.getpid(),
-                                        "status": f"running_cycle_{c_num}",
+                                        "project_id": pid_name,
+                                        "status": f"running_cycle_{c_num}_{pid_name}",
                                         "healthy": True,
                                     })
 
-                            hb_task = asyncio.create_task(_pulse_hb(cycles + 1))
+                            hb_task = asyncio.create_task(_pulse_hb(cycles + 1, chosen_proj.id))
                             try:
                                 cycle_summary = await asyncio.wait_for(
                                     orch.run_cycle(heartbeat_path=hb_file),
@@ -1146,15 +1312,18 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                                 )
                             finally:
                                 hb_task.cancel()
+                            await record_project_cycle_completion(store, chosen_proj.id)
                             cycles += 1
                             dlog.info(
                                 "daemon.cycle.completed",
                                 cycle=cycles,
+                                project_id=chosen_proj.id,
+                                project_share_pct=proj_share,
                                 duration_sec=round(time.perf_counter() - t0, 2),
                                 actions=cycle_summary,
                             )
-                            if cycles % ts_every == 0:
-                                await ladder.evaluate(projects[0].id)
+                            if cycles % ts_every == 0 and chosen_proj.id == "fano-mathematics":
+                                await ladder.evaluate(chosen_proj.id)
                             if cycles % refl_every == 0:
                                 refl_client = shared_llm if config.get("llm.transport") == "cli" else None
                                 await run_reflection(store, config, root, llm_client=refl_client, auto_deploy=auto_dep)
@@ -1230,6 +1399,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     stp = sub.add_parser("step", help="Execute one deterministic Explorer->Researcher->Documenter cycle")
     stp.add_argument("--live-cli", action="store_true", help="Use real local subscription CLI pool")
+    stp.add_argument("--project", default=None, help="Optional project_id override (otherwise uses weighted allocation)")
 
     dp = sub.add_parser("daemon", help="Manage continuous background Silence-Mode research daemon")
     dsub = dp.add_subparsers(dest="daemon_action", required=True)
@@ -1267,6 +1437,19 @@ def build_parser() -> argparse.ArgumentParser:
     uset.add_argument("password")
     uset.add_argument("--role", default="collaborator", choices=["owner", "collaborator"])
     uset.add_argument("--display-name", default=None)
+    uset.add_argument("--projects", default=None, help="Comma-separated project IDs this collaborator may access (or * for all)")
+
+    prjp = sub.add_parser("project", help="List, create, or allocate compute % across concurrent research projects")
+    prjsub = prjp.add_subparsers(dest="proj_action", required=True)
+    prjsub.add_parser("list")
+    pcr = prjsub.add_parser("create")
+    pcr.add_argument("--from-yaml", default=None, help="Create project & starter seeds from YAML file")
+    pcr.add_argument("--id", default=None)
+    pcr.add_argument("--name", default=None)
+    pcr.add_argument("--goal", default=None)
+    pcr.add_argument("--context", default="")
+    pall = prjsub.add_parser("allocate")
+    pall.add_argument("shares", nargs="+", help="Project resource weights, e.g. fano-mathematics=75 black-holes-research=25")
 
     fbp = sub.add_parser("feedback", help="Inspect and update user/collaborator app feedback items")
     fbsub = fbp.add_subparsers(dest="fb_action", required=True)

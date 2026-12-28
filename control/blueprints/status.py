@@ -16,7 +16,7 @@ from control.async_utils import run_async
 from shared.logging import summarize_operational_logs
 from shared.models import ProjectStatus
 
-from .helpers import err, get_config, get_store, is_current_user_owner, ok, ok_list, paginate, publish_event, require_owner_access, serialize
+from .helpers import err, get_allowed_projects, get_config, get_store, is_current_user_owner, ok, ok_list, paginate, publish_event, require_owner_access, serialize
 
 bp = Blueprint("status_v2", __name__, url_prefix="/api/status")
 
@@ -67,6 +67,66 @@ def status():
         "stop_requested": stop_req,
     }
     return ok(data)
+
+
+@bp.route("/project-allocations", methods=["GET", "PUT", "POST"])
+def project_allocations():
+    """Read or update owner-only resource allocation percentages across active projects."""
+    store = get_store()
+    active_projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+
+    if request.method in ("PUT", "POST"):
+        denied = _require_project_owner()
+        if denied:
+            return denied
+        body = request.get_json(silent=True) or {}
+        raw_map = body.get("allocations")
+        if not isinstance(raw_map, dict) or not raw_map:
+            return err("allocations object {project_id: percent} is required", "VALIDATION_ERROR")
+        cleaned: dict[str, float] = {}
+        for pid, val in raw_map.items():
+            try:
+                fval = max(0.0, float(val))
+            except (TypeError, ValueError):
+                return err(f"Invalid allocation for {pid}", "VALIDATION_ERROR")
+            cleaned[str(pid)] = round(fval, 2)
+        if sum(cleaned.values()) <= 0.0:
+            return err("At least one active project must have an allocation > 0%", "VALIDATION_ERROR")
+        run_async(store.set_setting("quotas.project_allocations", json.dumps(cleaned)))
+        # Reset WFQ deficit credits so the new split takes immediate effect
+        run_async(store.set_setting("daemon.project_credits", "{}"))
+        publish_event("system.project_allocations.updated", {"allocations": cleaned})
+
+    raw_saved = run_async(store.get_setting("quotas.project_allocations"))
+    saved_map: dict[str, float] = {}
+    if raw_saved:
+        try:
+            saved_map = {str(k): max(0.0, float(v)) for k, v in json.loads(raw_saved).items()}
+        except (ValueError, AttributeError):
+            saved_map = {}
+
+    raw_cycles = run_async(store.get_setting("daemon.project_cycle_counts"))
+    cycle_counts: dict[str, int] = json.loads(raw_cycles) if raw_cycles else {}
+
+    weights: dict[str, float] = {}
+    for p in active_projects:
+        weights[p.id] = saved_map.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0)
+    total_w = sum(weights.values()) or 1.0
+
+    allowed = get_allowed_projects()
+    owner_view = is_current_user_owner()
+    rows = []
+    for p in active_projects:
+        if not owner_view and "*" not in allowed and p.id not in allowed:
+            continue
+        rows.append({
+            "project_id": p.id,
+            "name": p.name,
+            "weight": round(weights[p.id], 2),
+            "share_pct": round((weights[p.id] / total_w) * 100.0, 1),
+            "cycles_completed": int(cycle_counts.get(p.id, 0)),
+        })
+    return ok({"projects": rows, "is_owner": owner_view})
 
 
 @bp.route("/allowance", methods=["GET", "PUT", "POST"])

@@ -43,8 +43,17 @@
   </nav>
   <main>
     <div class="card">
-      <h1>Set the Sankalpa — North-Star Objective</h1>
-      <p class="subtitle">Define the foundational question guiding autonomous exploration, verification, contemplative resonance, and Companion-Guide writing.</p>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:6px;">
+        <h1 style="margin:0;">Set the Sankalpa — {{ project.name if project else 'North-Star Objective' }}</h1>
+        {% if nav_projects and (nav_projects | length) > 1 %}
+        <select style="width:auto; margin-top:0; padding:7px 12px; font-weight:600; color:var(--teal);" onchange="window.location.href='/sankalpa?project_id=' + encodeURIComponent(this.value)">
+          {% for np in nav_projects %}
+          <option value="{{ np.id }}" {% if project and project.id == np.id %}selected{% endif %}>Project: {{ np.name }} ({{ (project_share_map.get(np.id, 0) | int) }}%)</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+      </div>
+      <p class="subtitle">Define the foundational question guiding autonomous exploration, verification, literature foraging, and Companion-Guide writing.</p>
       {% if project %}
       <textarea id="goalText" rows="5">{{ project.goal }}</textarea>
       <div style="margin-top:12px; display:flex; gap:12px; align-items:center;">
@@ -109,6 +118,19 @@
         </div>
 
         <div class="card">
+          <h2>Multi-Project Resource Allocation (%)</h2>
+          <p class="subtitle">Split active background compute across concurrent research projects (owner-locked).</p>
+          <div id="projectAllocBox" style="margin-top:10px;">Loading project shares...</div>
+          {% if is_owner %}
+          <div style="margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <button onclick="saveProjectAllocations()">Save Resource Split</button>
+            <button class="secondary" onclick="promptNewProject()">+ New Project</button>
+            <span id="allocStatusMsg" class="subtitle"></span>
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="card">
           <h2>"Safe to Leave" Preflight Checklist</h2>
           <ul id="preflightList" class="checklist" style="padding-left:0;">
             <li>Checking runtime readiness...</li>
@@ -154,7 +176,62 @@
       const j = await r.json();
       document.getElementById('allowanceMsg').innerText = j.ok ? `Daemon state: ${action}` : j.error;
     }
+    async function loadProjectAllocations() {
+      const r = await fetch('/api/status/project-allocations');
+      const j = await r.json();
+      if (!j.ok) return;
+      const box = document.getElementById('projectAllocBox');
+      const isOwn = j.data.is_owner;
+      box.innerHTML = (j.data.projects || []).map(p => `
+        <div style="margin-bottom:12px; padding:10px 12px; background:#101520; border:1px solid var(--border); border-radius:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong><a href="/sankalpa?project_id=${encodeURIComponent(p.project_id)}" style="color:var(--gold); text-decoration:none;">${p.name}</a></strong>
+            <span style="font-size:0.86rem; color:var(--teal); font-weight:600;">
+              <span id="lbl-alloc-${p.project_id}">${p.share_pct}%</span> share · ${p.cycles_completed} cycles
+            </span>
+          </div>
+          ${isOwn ? `<input type="range" class="proj-alloc-slider" data-pid="${p.project_id}" min="0" max="100" value="${Math.round(p.weight)}" style="width:100%; margin-top:6px;" oninput="previewAllocSplit()">` : ''}
+        </div>
+      `).join('');
+    }
+    function previewAllocSplit() {
+      const sliders = Array.from(document.querySelectorAll('.proj-alloc-slider'));
+      const total = sliders.reduce((acc, el) => acc + Number(el.value || 0), 0) || 1;
+      sliders.forEach(el => {
+        const pct = ((Number(el.value || 0) / total) * 100).toFixed(1);
+        const lbl = document.getElementById('lbl-alloc-' + el.dataset.pid);
+        if (lbl) lbl.textContent = pct + '%';
+      });
+    }
+    async function saveProjectAllocations() {
+      const sliders = Array.from(document.querySelectorAll('.proj-alloc-slider'));
+      const allocations = {};
+      sliders.forEach(el => { allocations[el.dataset.pid] = Number(el.value || 0); });
+      const r = await fetch('/api/status/project-allocations', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({allocations})
+      });
+      const j = await r.json();
+      document.getElementById('allocStatusMsg').innerText = j.ok ? 'Saved resource split!' : (j.error || 'Error');
+      if (j.ok) loadProjectAllocations();
+    }
+    async function promptNewProject() {
+      const name = prompt('New project name (e.g. Quantum Gravity & Horizons):');
+      if (!name) return;
+      const goal = prompt('Initial North-Star research goal:');
+      if (!goal) return;
+      const r = await fetch('/api/projects', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name, goal})
+      });
+      const j = await r.json();
+      if (j.ok) window.location.href = '/sankalpa?project_id=' + encodeURIComponent(j.data.id);
+      else alert(j.error || 'Could not create project');
+    }
     loadPreflight();
+    loadProjectAllocations();
   </script>
 </body>
 </html>

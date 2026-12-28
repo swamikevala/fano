@@ -126,8 +126,28 @@ class WebResearchForager:
         seen: list[str] = json.loads(raw_seen) if raw_seen else []
         seen_set = {q.lower().strip() for q in seen}
 
-        # First work through any unseen curated cross-domain & math tracks, alternating math & tradition
-        for spec in AUTOPILOT_CURIOSITY_TRACKS:
+        # First work through any unseen curated cross-domain & math tracks (for fano-mathematics),
+        # or project-configured research_domains tracks (for any other project such as Black Holes!).
+        if project.id == "fano-mathematics":
+            candidate_tracks = list(AUTOPILOT_CURIOSITY_TRACKS)
+        else:
+            candidate_tracks = []
+            for d_idx, rd in enumerate(project.research_domains or []):
+                kw_phrase = " ".join(rd.keywords[:4]) if rd.keywords else rd.name.replace("_", " ")
+                candidate_tracks.append({
+                    "track": rd.name,
+                    "provider": "arxiv",
+                    "query": f"all:{kw_phrase}",
+                    "rationale": f"Explore primary arXiv literature for {rd.name} ({kw_phrase}).",
+                })
+                candidate_tracks.append({
+                    "track": rd.name,
+                    "provider": "wikipedia",
+                    "query": kw_phrase,
+                    "rationale": f"Build conceptual background and cross-links for {rd.name}.",
+                })
+
+        for spec in candidate_tracks:
             if spec["query"].lower().strip() not in seen_set:
                 seen.append(spec["query"])
                 await self._store.set_setting(setting_key, json.dumps(seen[-200:]))
@@ -144,9 +164,9 @@ class WebResearchForager:
         if self._llm is not None and insights:
             latest = insights[-1].text[:260]
             prompt = (
-                f"Given our mathematical insight: '{latest}' and domain '{dom}', "
-                f"propose ONE concise 4-to-7 word search query for {'arXiv math papers' if use_arxiv else 'Wikipedia articles on Kashmiri Shaivism, Carnatic Shruti/Melakarta music, or Paninian Sanskrit grammar'} "
-                "that could reveal a structural bridge or literature precedent. Reply with ONLY the raw query text."
+                f"Given our research insight: '{latest}' for project '{project.name}' (domain '{dom}'), "
+                f"propose ONE concise 4-to-7 word search query for {'arXiv research papers' if use_arxiv else 'encyclopedic reference articles'} "
+                "that could reveal a key theorem, physical mechanism, or literature precedent. Reply with ONLY the raw query text."
             )
             try:
                 backends = self._llm.get_available_backends() if hasattr(self._llm, "get_available_backends") else ["gemini"]
@@ -164,7 +184,8 @@ class WebResearchForager:
             except Exception as exc:
                 log.warning("researcher.forager.llm_query_fallback", error=str(exc))
 
-        fallback = AUTOPILOT_CURIOSITY_TRACKS[turn_idx % len(AUTOPILOT_CURIOSITY_TRACKS)]
+        pool = candidate_tracks or list(AUTOPILOT_CURIOSITY_TRACKS)
+        fallback = pool[turn_idx % len(pool)]
         return dict(fallback)
 
     async def discover_urls(self, provider: str, query: str, max_results: int = 2) -> list[dict[str, str]]:

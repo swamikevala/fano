@@ -15,7 +15,7 @@ from shared.models import (
     generate_id,
 )
 
-from .helpers import check_project_access, err, get_store, is_current_user_owner, ok, publish_event, require_owner_access, serialize
+from .helpers import check_project_access, err, get_allowed_projects, get_store, is_current_user_owner, ok, publish_event, require_owner_access, serialize
 
 bp = Blueprint("projects_v2", __name__, url_prefix="/api")
 
@@ -32,10 +32,14 @@ def list_projects():
             return err(f"Invalid status: {status_filter}", "VALIDATION_ERROR")
     owner_id = g.user.id if hasattr(g, "user") and g.user else None
     is_admin_owner = is_current_user_owner()
+    allowed = get_allowed_projects()
     all_projects = run_async(store.list_projects(status=ps))
     projects = [
         p for p in all_projects
-        if p.owner_id is None or p.owner_id == owner_id or is_admin_owner
+        if is_admin_owner or (
+            ("*" in allowed or p.id in allowed)
+            and (p.owner_id is None or p.owner_id == owner_id)
+        )
     ]
     data = [serialize(p) for p in projects]
     return ok(data)

@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from flask import Blueprint, g, render_template, request
+from flask import Blueprint, g, render_template, request, session
 
 from control.async_utils import run_async
 from control.wiki import build_wiki_catalog, extract_insight_layers
@@ -22,29 +22,65 @@ from shared.models import (
 )
 from shared.store import StateStore
 
-from .helpers import get_config, get_store, is_current_user_owner
+from .helpers import get_allowed_projects, get_config, get_store, is_current_user_owner
 
 bp = Blueprint("ui", __name__, url_prefix="")
 
 
-def _resolve_active_project(store):
-    project_id = request.args.get("project_id")
-    project = None
+def _accessible_active_projects(store) -> list:
     user = getattr(g, "user", None)
     owner_id = user.id if user else None
     is_admin_owner = is_current_user_owner()
-    if project_id:
-        project = run_async(store.get_project(project_id))
-        if project and project.owner_id is not None and owner_id and project.owner_id != owner_id and not is_admin_owner:
-            project = None
-    if not project:
-        projects = [
-            p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
-            if p.owner_id is None or (owner_id and p.owner_id == owner_id) or is_admin_owner
-        ]
-        if projects:
-            project = projects[0]
-    return project
+    allowed = get_allowed_projects()
+    return [
+        p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+        if is_admin_owner or (
+            ("*" in allowed or p.id in allowed)
+            and (p.owner_id is None or (owner_id and p.owner_id == owner_id))
+        )
+    ]
+
+
+def _resolve_active_project(store):
+    accessible = _accessible_active_projects(store)
+    by_id = {p.id: p for p in accessible}
+
+    req_pid = (request.args.get("project_id") or "").strip()
+    if req_pid and req_pid in by_id:
+        session["active_project_id"] = req_pid
+        return by_id[req_pid]
+
+    sess_pid = session.get("active_project_id")
+    if sess_pid and sess_pid in by_id:
+        return by_id[sess_pid]
+
+    if accessible:
+        session["active_project_id"] = accessible[0].id
+        return accessible[0]
+    return None
+
+
+@bp.app_context_processor
+def inject_multi_project_nav():
+    try:
+        if not getattr(g, "user", None):
+            return {"nav_projects": [], "active_nav_project_id": None, "project_share_map": {}}
+        store = get_store()
+        accessible = _accessible_active_projects(store)
+        raw_saved = run_async(store.get_setting("quotas.project_allocations"))
+        saved = json.loads(raw_saved) if raw_saved else {}
+        all_active = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+        w = {p.id: max(0.0, float(saved.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0))) for p in all_active}
+        tot = sum(w.values()) or 1.0
+        share_map = {pid: round((val / tot) * 100.0, 0) for pid, val in w.items()}
+        cur_pid = (request.args.get("project_id") or session.get("active_project_id") or (accessible[0].id if accessible else None))
+        return {
+            "nav_projects": accessible,
+            "active_nav_project_id": cur_pid,
+            "project_share_map": share_map,
+        }
+    except Exception:
+        return {"nav_projects": [], "active_nav_project_id": None, "project_share_map": {}}
 
 
 def _is_owner(project) -> bool:
@@ -134,10 +170,12 @@ def morning() -> str:
     elif obstructions:
         instructive_failure = {"title": "Verified Structural Obstruction", "body": obstructions[0].summary, "witness": None}
 
-    ladder = TouchstoneLadder(store)
-    touchstone = run_async(ladder.get_latest(project.id)) if project else None
-    if touchstone is None and project:
-        touchstone = run_async(ladder.evaluate(project.id)).to_dict()
+    touchstone = None
+    if project and project.id == "fano-mathematics":
+        ladder = TouchstoneLadder(store)
+        touchstone = run_async(ladder.get_latest(project.id))
+        if touchstone is None:
+            touchstone = run_async(ladder.evaluate(project.id)).to_dict()
 
     refl_raw = run_async(store.get_setting("reflection.latest"))
     latest_reflection = json.loads(refl_raw) if refl_raw else None
@@ -372,23 +410,8 @@ def settings() -> str:
 def document() -> str:
     """Serve the document viewer with data from the store."""
     store = get_store()
-    project_id = request.args.get("project_id")
-    project = None
-    owner_id = g.user.id if hasattr(g, "user") and g.user else None
-    if project_id:
-        project = run_async(store.get_project(project_id))
-        if project and project.owner_id is not None and owner_id and project.owner_id != owner_id:
-            project = None
-    if not project:
-        projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE, owner_id=owner_id))
-        if not projects:
-            projects = [
-                p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
-                if p.owner_id is None or (owner_id and p.owner_id == owner_id)
-            ]
-        if projects:
-            project = projects[0]
-            project_id = project.id
+    project = _resolve_active_project(store)
+    project_id = project.id if project else None
 
     sections = []
     annotations = []

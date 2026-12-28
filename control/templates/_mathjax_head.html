@@ -26,11 +26,20 @@ document.addEventListener('DOMContentLoaded', function() {
   var w = document.createElement('div');
   w.id = 'fano-font-widget';
   w.className = 'fano-font-widget';
-  w.title = 'Feedback & reading font size';
+  w.title = 'Project switcher, feedback & reading font size';
+  var projSel = '';
+  {% if nav_projects and (nav_projects | length) > 1 %}
+  projSel = '<select aria-label="Switch active project" class="fano-proj-pill" onchange="window.location.href=window.location.pathname+\'?project_id=\'+encodeURIComponent(this.value)">' +
+    {% for np in nav_projects %}
+    '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }} ({{ (project_share_map.get(np.id, 0) | int) }}%)</option>' +
+    {% endfor %}
+    '</select><span style="color:#334057;margin:0 2px;">|</span>';
+  {% endif %}
   var fbLink = (window.location.pathname === '/feedback')
     ? ''
     : '<a href="/feedback?from=' + encodeURIComponent(window.location.pathname) + '" class="fano-fb-pill" title="Send feedback or suggestions about Fano">&#128172; Feedback</a><span style="color:#334057;margin:0 2px;">|</span>';
   w.innerHTML =
+    projSel +
     fbLink +
     '<button type="button" onclick="window.fanoAdjustFont(-6)" aria-label="Smaller text">A&minus;</button>' +
     '<button type="button" onclick="window.fanoAdjustFont(0)" id="fano-font-pct" aria-label="Reset text size">' + cur + '%</button>' +
@@ -232,4 +241,16 @@ document.addEventListener('toggle', function(ev) {
     line-height: 1.2;
   }
   .fano-fb-pill:hover { background: #263146; color: #fff4d6 !important; }
+  .fano-proj-pill {
+    background: #1a2233;
+    color: #5fd1c3;
+    border: 1px solid #334057;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: var(--fano-sans);
+    cursor: pointer;
+    outline: none;
+  }
 </style>

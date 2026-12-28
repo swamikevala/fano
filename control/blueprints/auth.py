@@ -79,6 +79,7 @@ def login_submit():
             local_accounts = {}
 
     user_role: str | None = None
+    allowed_projects: list[str] | None = None
     if local_accounts:
         acct = local_accounts.get(username.lower())
         if not acct or not check_password_hash(str(acct.get("password_hash", "")), password):
@@ -87,6 +88,9 @@ def login_submit():
             return redirect(url_for("auth.login_page"))
         display_name = str(acct.get("display_name") or username)
         user_role = str(acct.get("role") or "collaborator")
+        raw_ap = acct.get("allowed_projects")
+        if isinstance(raw_ap, list) and raw_ap:
+            allowed_projects = [str(x) for x in raw_ap if x]
         _FAILED_LOGINS.pop(ip, None)
     else:
         dev_mode = config.get("auth.dev_mode", False)
@@ -140,6 +144,8 @@ def login_submit():
     session["user_id"] = user.id
     if user_role:
         session["user_role"] = user_role
+    if allowed_projects:
+        session["allowed_projects"] = allowed_projects
     log.info("auth.login.succeeded", username=user.username, role=user_role or "default", ip=ip)
     return redirect(url_for("ui.dashboard"))
 

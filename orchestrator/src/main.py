@@ -307,7 +307,8 @@ class Orchestrator:
                 for item in items[:3]:
                     await module._execute_item(item, project)
                     executed += 1
-                doc_dir = Path(self._config.get("documenter.document_dir", "data/document"))
+                base_doc_dir = Path(self._config.get("documenter.document_dir", "data/document"))
+                doc_dir = base_doc_dir if project.id in ("fano-mathematics", "proj-1") else (base_doc_dir / project.id)
                 await module._renderer.save(project, doc_dir)
                 actions["documenter_executed"] = executed
 
