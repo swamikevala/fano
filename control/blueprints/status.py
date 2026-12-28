@@ -71,9 +71,12 @@ def status():
 
 @bp.route("/project-allocations", methods=["GET", "PUT", "POST"])
 def project_allocations():
-    """Read or update owner-only resource allocation percentages across active projects."""
+    """Read or update owner-only resource allocation percentages across active & paused projects."""
     store = get_store()
-    active_projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+    all_projects = [
+        p for p in run_async(store.list_projects())
+        if p.status in (ProjectStatus.ACTIVE, ProjectStatus.PAUSED)
+    ]
 
     if request.method in ("PUT", "POST"):
         denied = _require_project_owner()
@@ -91,9 +94,8 @@ def project_allocations():
                 return err(f"Invalid allocation for {pid}", "VALIDATION_ERROR")
             cleaned[str(pid)] = round(fval, 2)
         if sum(cleaned.values()) <= 0.0:
-            return err("At least one active project must have an allocation > 0%", "VALIDATION_ERROR")
+            return err("At least one project must have an allocation > 0%", "VALIDATION_ERROR")
         run_async(store.set_setting("quotas.project_allocations", json.dumps(cleaned)))
-        # Reset WFQ deficit credits so the new split takes immediate effect
         run_async(store.set_setting("daemon.project_credits", "{}"))
         publish_event("system.project_allocations.updated", {"allocations": cleaned})
 
@@ -109,21 +111,26 @@ def project_allocations():
     cycle_counts: dict[str, int] = json.loads(raw_cycles) if raw_cycles else {}
 
     weights: dict[str, float] = {}
-    for p in active_projects:
-        weights[p.id] = saved_map.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0)
-    total_w = sum(weights.values()) or 1.0
+    active_weights: dict[str, float] = {}
+    for p in all_projects:
+        w_val = saved_map.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0)
+        weights[p.id] = w_val
+        active_weights[p.id] = w_val if p.status == ProjectStatus.ACTIVE else 0.0
+    total_active_w = sum(active_weights.values()) or 1.0
 
     allowed = get_allowed_projects()
     owner_view = is_current_user_owner()
     rows = []
-    for p in active_projects:
+    for p in all_projects:
         if not owner_view and "*" not in allowed and p.id not in allowed:
             continue
+        eff_share = round((active_weights[p.id] / total_active_w) * 100.0, 1) if p.status == ProjectStatus.ACTIVE else 0.0
         rows.append({
             "project_id": p.id,
             "name": p.name,
+            "status": p.status.value,
             "weight": round(weights[p.id], 2),
-            "share_pct": round((weights[p.id] / total_w) * 100.0, 1),
+            "share_pct": eff_share,
             "cycles_completed": int(cycle_counts.get(p.id, 0)),
         })
     return ok({"projects": rows, "is_owner": owner_view})

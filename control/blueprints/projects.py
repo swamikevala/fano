@@ -145,3 +145,35 @@ def update_project(project_id: str):
         })
     updated = run_async(store.get_project(project_id))
     return ok(serialize(updated))
+
+
+@bp.route("/projects/<project_id>/activate", methods=["POST"])
+def activate_project(project_id: str):
+    """Allow owner or assigned collaborator (e.g. Sravanth) to start a paused project."""
+    denied = check_project_access(project_id)
+    if denied:
+        return denied
+    store = get_store()
+    run_async(store.update_project(project_id, status=ProjectStatus.ACTIVE.value))
+    run_async(store.set_setting("daemon.project_credits", "{}"))
+    uname = g.user.username if hasattr(g, "user") and g.user else "unknown"
+    publish_event("user.project.activated", {"project_id": project_id, "activated_by": uname})
+    updated = run_async(store.get_project(project_id))
+    return ok(serialize(updated))
+
+
+@bp.route("/projects/<project_id>/pause", methods=["POST"])
+def pause_project(project_id: str):
+    """Pause a project (collaborators cannot pause owner's primary fano-mathematics project)."""
+    denied = check_project_access(project_id)
+    if denied:
+        return denied
+    if session.get("user_role") == "collaborator" and project_id == "fano-mathematics":
+        return err("Only the owner may pause fano-mathematics", "FORBIDDEN", 403)
+    store = get_store()
+    run_async(store.update_project(project_id, status=ProjectStatus.PAUSED.value))
+    run_async(store.set_setting("daemon.project_credits", "{}"))
+    uname = g.user.username if hasattr(g, "user") and g.user else "unknown"
+    publish_event("user.project.paused", {"project_id": project_id, "paused_by": uname})
+    updated = run_async(store.get_project(project_id))
+    return ok(serialize(updated))

@@ -19,6 +19,25 @@ window.fanoAdjustFont = function(delta) {
     if (lbl) lbl.textContent = next + '%';
   } catch (e) {}
 };
+window.fanoStartProject = function(pid) {
+  if (!pid) return;
+  fetch('/api/projects/' + encodeURIComponent(pid) + '/activate', { method: 'POST' })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (j.ok) window.location.reload();
+      else alert(j.error || 'Could not start project');
+    });
+};
+window.fanoPauseProject = function(pid) {
+  if (!pid) return;
+  fetch('/api/projects/' + encodeURIComponent(pid) + '/pause', { method: 'POST' })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (j.ok) window.location.reload();
+      else alert(j.error || 'Could not pause project');
+    });
+};
+
 document.addEventListener('DOMContentLoaded', function() {
   if (document.getElementById('fano-font-widget')) return;
   var cur = '100';
@@ -31,7 +50,7 @@ document.addEventListener('DOMContentLoaded', function() {
   {% if nav_projects and (nav_projects | length) > 1 %}
   projSel = '<select aria-label="Switch active project" class="fano-proj-pill" onchange="window.location.href=window.location.pathname+\'?project_id=\'+encodeURIComponent(this.value)">' +
     {% for np in nav_projects %}
-    '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }} ({{ (project_share_map.get(np.id, 0) | int) }}%)</option>' +
+    '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }}{% if np.status.value == "paused" %} (PAUSED){% else %} ({{ (project_share_map.get(np.id, 0) | int) }}%){% endif %}</option>' +
     {% endfor %}
     '</select><span style="color:#334057;margin:0 2px;">|</span>';
   {% endif %}
@@ -70,7 +89,7 @@ document.addEventListener('DOMContentLoaded', function() {
     {% if nav_projects and (nav_projects | length) > 1 %}
     projBox = '<select class="fano-gs-projsel" aria-label="Active project" onchange="window.location.href=window.location.pathname+\'?project_id=\'+encodeURIComponent(this.value)">' +
       {% for np in nav_projects %}
-      '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }} ({{ (project_share_map.get(np.id, 0) | int) }}%)</option>' +
+      '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }}{% if np.status.value == "paused" %} (PAUSED){% else %} ({{ (project_share_map.get(np.id, 0) | int) }}%){% endif %}</option>' +
       {% endfor %}
       '</select>';
     {% elif nav_projects and (nav_projects | length) == 1 %}
@@ -121,6 +140,26 @@ document.addEventListener('DOMContentLoaded', function() {
       document.body.classList.toggle('fano-has-left-menu', !isCol);
       try { localStorage.setItem('fano_sidebar_collapsed', isCol ? '1' : '0'); } catch (e) {}
     };
+
+    // Prominent "Start Research Project" banner on all v3 pages when viewing a PAUSED project
+    {% if active_nav_project_status == "paused" and active_nav_project_id %}
+    var hostContainer = document.querySelector('main') || document.querySelector('.wiki-shell') || document.querySelector('.layout');
+    if (hostContainer) {
+      var pBanner = document.createElement('div');
+      pBanner.className = 'fano-paused-cta';
+      pBanner.innerHTML =
+        '<div style="flex:1;min-width:240px;">' +
+          '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#ecc067;font-weight:700;margin-bottom:4px;">&#9208; Project Currently Paused &mdash; Ready Whenever You Are</div>' +
+          '<div style="font-size:16px;font-weight:700;color:#ffffff;">{{ active_nav_project_name | e }}</div>' +
+          '<div style="font-size:14px;color:#cbd5e6;margin-top:3px;">Review or customize your research goal &amp; starter seeds, then click <strong>Start Autonomous Research</strong> to begin continuous multi-model exploration.</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
+          '<button type="button" class="fano-start-cta-btn" onclick="window.fanoStartProject(\'{{ active_nav_project_id }}\')">&#9654; Start Autonomous Research</button>' +
+          (window.location.pathname !== '/sankalpa' ? '<a href="/sankalpa?project_id={{ active_nav_project_id }}" style="color:#ecc067;font-weight:600;font-size:13.5px;text-decoration:none;">Review Goal &amp; Seeds &rarr;</a>' : '') +
+        '</div>';
+      hostContainer.parentNode.insertBefore(pBanner, hostContainer);
+    }
+    {% endif %}
   }
 });
 
@@ -497,4 +536,32 @@ document.addEventListener('toggle', function(ev) {
     align-items: center;
     gap: 6px;
   }
+  .fano-paused-cta {
+    max-width: 1120px;
+    margin: 20px auto 0;
+    padding: 18px 24px;
+    background: linear-gradient(135deg, #272213, #171f2e);
+    border: 1.5px solid #ecc067;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-family: var(--fano-sans);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  .fano-start-cta-btn {
+    background: #3fb950 !important;
+    color: #0b130d !important;
+    border: none !important;
+    border-radius: 8px !important;
+    padding: 11px 20px !important;
+    font-size: 14.5px !important;
+    font-weight: 700 !important;
+    font-family: var(--fano-sans) !important;
+    cursor: pointer !important;
+    box-shadow: 0 0 14px rgba(63, 185, 80, 0.35);
+  }
+  .fano-start-cta-btn:hover { background: #52cc63 !important; }
 </style>

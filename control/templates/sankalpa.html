@@ -182,17 +182,25 @@
       if (!j.ok) return;
       const box = document.getElementById('projectAllocBox');
       const isOwn = j.data.is_owner;
-      box.innerHTML = (j.data.projects || []).map(p => `
-        <div style="margin-bottom:12px; padding:10px 12px; background:#101520; border:1px solid var(--border); border-radius:8px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      box.innerHTML = (j.data.projects || []).map(p => {
+        const isPaused = p.status === 'paused';
+        const toggleBtn = isOwn
+          ? (isPaused
+              ? `<button type="button" class="secondary" style="padding:4px 10px;font-size:0.78rem;color:#3fb950;border:1px solid #3fb950;" onclick="window.fanoStartProject('${p.project_id}')">▶ Start</button>`
+              : `<button type="button" class="secondary" style="padding:4px 10px;font-size:0.78rem;" onclick="window.fanoPauseProject('${p.project_id}')">⏸ Pause</button>`)
+          : '';
+        return `
+        <div style="margin-bottom:12px; padding:10px 12px; background:#101520; border:1px solid var(--border); border-radius:8px; opacity:${isPaused ? '0.78' : '1'};">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
             <strong><a href="/sankalpa?project_id=${encodeURIComponent(p.project_id)}" style="color:var(--gold); text-decoration:none;">${p.name}</a></strong>
-            <span style="font-size:0.86rem; color:var(--teal); font-weight:600;">
-              <span id="lbl-alloc-${p.project_id}">${p.share_pct}%</span> share · ${p.cycles_completed} cycles
+            <span style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; color:${isPaused ? '#ecc067' : 'var(--teal)'}; font-weight:600;">
+              <span>${isPaused ? `PAUSED (0% active · weight ${p.weight})` : `<span id="lbl-alloc-${p.project_id}">${p.share_pct}%</span> active share`} · ${p.cycles_completed} cycles</span>
+              ${toggleBtn}
             </span>
           </div>
-          ${isOwn ? `<input type="range" class="proj-alloc-slider" data-pid="${p.project_id}" min="0" max="100" value="${Math.round(p.weight)}" style="width:100%; margin-top:6px;" oninput="previewAllocSplit()">` : ''}
-        </div>
-      `).join('');
+          ${isOwn ? `<input type="range" class="proj-alloc-slider" data-pid="${p.project_id}" data-paused="${isPaused ? '1' : '0'}" min="0" max="100" value="${Math.round(p.weight)}" style="width:100%; margin-top:6px;" oninput="previewAllocSplit()">` : ''}
+        </div>`;
+      }).join('');
     }
     function previewAllocSplit() {
       const sliders = Array.from(document.querySelectorAll('.proj-alloc-slider'));

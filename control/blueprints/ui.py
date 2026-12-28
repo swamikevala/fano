@@ -28,12 +28,18 @@ bp = Blueprint("ui", __name__, url_prefix="")
 
 
 def _accessible_active_projects(store) -> list:
+    """Return all non-completed (ACTIVE or PAUSED) projects accessible to the current user."""
     user = getattr(g, "user", None)
     owner_id = user.id if user else None
     is_admin_owner = is_current_user_owner()
     allowed = get_allowed_projects()
+    all_projs = [
+        p for p in run_async(store.list_projects())
+        if p.status in (ProjectStatus.ACTIVE, ProjectStatus.PAUSED)
+    ]
+    all_projs.sort(key=lambda p: (0 if p.status == ProjectStatus.ACTIVE else 1, p.created_at))
     return [
-        p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+        p for p in all_projs
         if is_admin_owner or (
             ("*" in allowed or p.id in allowed)
             and (p.owner_id is None or (owner_id and p.owner_id == owner_id))
@@ -64,23 +70,42 @@ def _resolve_active_project(store):
 def inject_multi_project_nav():
     try:
         if not getattr(g, "user", None):
-            return {"nav_projects": [], "active_nav_project_id": None, "project_share_map": {}}
+            return {
+                "nav_projects": [],
+                "active_nav_project_id": None,
+                "active_nav_project_status": None,
+                "active_nav_project_name": None,
+                "project_share_map": {},
+            }
         store = get_store()
         accessible = _accessible_active_projects(store)
         raw_saved = run_async(store.get_setting("quotas.project_allocations"))
         saved = json.loads(raw_saved) if raw_saved else {}
-        all_active = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
-        w = {p.id: max(0.0, float(saved.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0))) for p in all_active}
+        all_projs = [p for p in run_async(store.list_projects()) if p.status in (ProjectStatus.ACTIVE, ProjectStatus.PAUSED)]
+        w = {
+            p.id: (max(0.0, float(saved.get(p.id, 100.0 if p.id == "fano-mathematics" else 25.0))) if p.status == ProjectStatus.ACTIVE else 0.0)
+            for p in all_projs
+        }
         tot = sum(w.values()) or 1.0
-        share_map = {pid: round((val / tot) * 100.0, 0) for pid, val in w.items()}
+        share_map = {pid: (round((val / tot) * 100.0, 0) if val > 0 else 0) for pid, val in w.items()}
+        by_id = {p.id: p for p in accessible}
         cur_pid = (request.args.get("project_id") or session.get("active_project_id") or (accessible[0].id if accessible else None))
+        cur_proj = by_id.get(cur_pid or "") or (accessible[0] if accessible else None)
         return {
             "nav_projects": accessible,
-            "active_nav_project_id": cur_pid,
+            "active_nav_project_id": cur_proj.id if cur_proj else cur_pid,
+            "active_nav_project_status": cur_proj.status.value if cur_proj else None,
+            "active_nav_project_name": cur_proj.name if cur_proj else None,
             "project_share_map": share_map,
         }
     except Exception:
-        return {"nav_projects": [], "active_nav_project_id": None, "project_share_map": {}}
+        return {
+            "nav_projects": [],
+            "active_nav_project_id": None,
+            "active_nav_project_status": None,
+            "active_nav_project_name": None,
+            "project_share_map": {},
+        }
 
 
 def _is_owner(project) -> bool:
