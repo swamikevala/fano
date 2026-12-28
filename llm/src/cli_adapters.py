@@ -98,12 +98,19 @@ class _Adapter:
                 return CLIRunResult(RunStatus.FAILED, key)
 
 
+_NO_TOOLS_PREFIX = (
+    "IMPORTANT: Do not invoke any shell commands, file tools, or subagents; "
+    "respond directly in text from mathematical reasoning.\n\n"
+)
+
+
 class CodexCLIAdapter(_Adapter):
     def command(self, prompt, workdir, output):
+        body = (_NO_TOOLS_PREFIX + prompt) if len(prompt) > 80 else prompt
         return [
             "exec", "--ephemeral", "--sandbox", "read-only", "-C", workdir,
-            "-o", output, "--skip-git-repo-check", "-c", 'model_reasoning_effort="high"', "-",
-        ], prompt
+            "-o", output, "--skip-git-repo-check", "--no-subagents", "--effort", "medium", "-",
+        ], body
 
     def parse(self, stdout, output):
         text = output.read_text(encoding="utf-8").strip()
@@ -138,7 +145,8 @@ class GeminiCLIAdapter(_JSONAdapter):
     answer_key = "response"
 
     def command(self, prompt, workdir, output):
-        return ["-p", prompt, "--output-format", "json", "--no-server", "--disable-slash-commands", "--effort", "medium"], ""
+        body = (_NO_TOOLS_PREFIX + prompt) if len(prompt) > 80 else prompt
+        return ["-p", body, "--output-format", "json", "--no-server", "--disable-slash-commands", "--effort", "medium"], ""
 
 
 class ClaudeCLIAdapter(_JSONAdapter):
