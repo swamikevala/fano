@@ -159,6 +159,157 @@ def event_bus():
 # ── Planner Tests ────────────────────────────────────────────
 
 
+async def test_review_item_executes_real_review_and_retires_unchanged_section(loaded_store, event_bus):
+    from documenter.src.engine import DocumenterEngine
+    from shared.config import Config
+
+    project = _project()
+    sec = _section()
+    await loaded_store.create_section(sec)
+    llm = _mock_llm()
+    llm.send.return_value = _make_llm_response("NO_CHANGES")
+    engine = DocumenterEngine(loaded_store, event_bus, llm, _mock_consensus(), Config())
+
+    await engine._execute_item(WorkItem("review", sec.id, 20), project)
+    saved = await loaded_store.get_section(sec.id)
+    pending = [i for i in await engine._planner.plan_cycle(project.id) if i.type == "review"]
+    assert llm.send.call_count == 1, (saved.status, saved.review_count, pending)
+    assert saved.status == SectionStatus.STABLE
+    assert saved.review_count == 1
+    assert pending == []
+
+
+@pytest.mark.parametrize("outcome", [
+    "protected", "missing", "no_change", "accept", "reject", "failed", "error", "retry", "exhausted",
+])
+async def test_work_counting(loaded_store, event_bus, outcome):
+    from documenter.src.engine import DocumenterEngine
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.config import Config
+    from shared.errors import InsufficientResponsesError
+    from shared.models import ConsensusConfig
+
+    section = _section()
+    project = _project()
+    if outcome != "missing":
+        await loaded_store.create_section(section)
+    if outcome == "protected":
+        await loaded_store.create_annotation(_annotation(section_id=section.id, type=AnnotationType.PROTECTED))
+
+    writer, reviewers = _mock_llm(), _mock_llm()
+    writer.send.return_value = _make_llm_response("Revised guide")
+    if outcome == "no_change":
+        writer.send.return_value = _make_llm_response("  NO_CHANGES\n")
+    elif outcome == "failed":
+        writer.send.return_value = replace(_make_llm_response("NO_CHANGES"), success=False)
+    elif outcome == "error":
+        writer.send.side_effect = LLMError("busy", "claude", True)
+    vote = "reject" if outcome == "reject" else "accept"
+    valid = _make_llm_response('{"verdict":"' + vote + '"}')
+    invalid = _make_llm_response("invalid")
+    reviewers.send.side_effect = (
+        ([invalid, RuntimeError("offline")] if outcome in ("retry", "exhausted") else [])
+        + ([invalid, invalid] if outcome == "exhausted" else [valid, valid])
+    )
+    consensus = ConsensusEngine(reviewers, ConsensusConfig(
+        backends=["one", "two"], max_rounds=1, max_retries_per_backend=1,
+    ))
+    engine = DocumenterEngine(loaded_store, event_bus, writer, consensus, Config())
+    item = WorkItem("review", section.id, 20)
+    if outcome in ("error", "exhausted"):
+        with pytest.raises(LLMError if outcome == "error" else InsufficientResponsesError):
+            await engine._execute_item(item, project)
+    else:
+        await engine._execute_item(item, project)
+
+    planner = engine._planner
+    calls = writer.send.await_count + reviewers.send.await_count
+    assert calls == {"protected": 0, "missing": 0, "accept": 3, "reject": 3,
+                     "retry": 5, "exhausted": 5}.get(outcome, 1)
+    assert planner.llm_invocations == planner.review_invocations == calls
+    assert planner.new_invocations == 0
+    assert consensus._client is reviewers
+    saved = await loaded_store.get_section(section.id)
+    completed = outcome in ("accept", "retry", "no_change")
+    assert planner.completed_reviews == int(completed)
+    if completed:
+        assert saved.review_count == 1 and saved.status == SectionStatus.STABLE
+        assert saved.last_reviewed_at == saved.updated_at
+        assert saved.content == (section.content if outcome == "no_change" else "Revised guide")
+        assert await planner.plan_cycle(project.id) == []
+        await engine._execute_item(item, project)
+        assert planner.llm_invocations == calls and planner.completed_reviews == 1
+        await loaded_store.update_section(section.id, content="Later edit",
+                                          updated_at=saved.updated_at + timedelta(seconds=1))
+        assert [i.entity_id for i in await planner.plan_cycle(project.id)] == [section.id]
+    elif outcome != "missing":
+        assert saved == section
+
+
+@pytest.mark.parametrize("race", ["edit", "protect"])
+async def test_work_counting_review_snapshot(loaded_store, event_bus, race):
+    from documenter.src.engine import DocumenterEngine
+    from shared.config import Config
+
+    section = _section()
+    await loaded_store.create_section(section)
+    llm, consensus = _mock_llm(), _mock_consensus()
+
+    async def review(backend, prompt):
+        assert loaded_store._owner is not asyncio.current_task()
+        assert section.content in prompt and "NO_CHANGES" in prompt
+        if race == "edit":
+            await loaded_store.update_section(section.id, content="Concurrent edit")
+            return _make_llm_response("NO_CHANGES")
+        return _make_llm_response("Proposed edit")
+
+    async def protect(task, backends):
+        assert loaded_store._owner is not asyncio.current_task()
+        assert "Proposed edit" in task.get_prompt(1, [], "one")
+        await loaded_store.create_annotation(_annotation(section_id=section.id, type=AnnotationType.PROTECTED))
+        return _make_consensus()
+
+    llm.send.side_effect = review
+    consensus.run.side_effect = protect
+    engine = DocumenterEngine(loaded_store, event_bus, llm, consensus, Config())
+    await engine._execute_item(WorkItem("review", section.id, 20), _project())
+    saved = await loaded_store.get_section(section.id)
+    assert saved.content == ("Concurrent edit" if race == "edit" else section.content)
+    assert engine._planner.completed_reviews == saved.review_count == 0
+    assert engine._planner.llm_invocations == 1
+    assert consensus.run.await_count == int(race == "protect")
+
+
+async def test_work_counting_allocation(loaded_store, event_bus):
+    from documenter.src.engine import DocumenterEngine
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.config import Config
+    from shared.models import ConsensusConfig
+
+    project = _project()
+    allocation = {"new_material_percent": 45}
+    config = Config()
+    config._data = {"documenter": {"work_allocation": allocation}}
+    insight = _insight()
+    await loaded_store.create_insight(insight)
+    llm = _mock_llm()
+    vote = _make_llm_response('{"verdict":"accept"}')
+    llm.send.side_effect = [_make_llm_response("Draft"), vote, vote, _make_llm_response("NO_CHANGES")]
+    consensus = ConsensusEngine(llm, ConsensusConfig(backends=["one", "two"]))
+    engine = DocumenterEngine(loaded_store, event_bus, llm, consensus, config)
+    planner = engine._planner
+    assert planner._target_new_ratio() == 0.45
+    allocation["new_ratio"] = 0.6
+    assert planner._target_new_ratio() == 0.6
+    await engine._execute_item(WorkItem("insight", insight.id, 50), project)
+    review, = await planner.plan_cycle(project.id)
+    assert review.type == "review" and review.priority > 20
+    await engine._execute_item(review, project)
+    assert planner.llm_invocations == llm.send.await_count + llm.send_structured.await_count == 5
+    assert planner.new_invocations == 4 and planner.review_invocations == 1
+    assert planner.completed_reviews == 1 and planner._current_new_ratio() == 0.8
+
+
 class TestPlanner:
     async def test_plan_annotations_first(self, loaded_store, event_bus):
         """Annotations are prioritized above insights."""
@@ -576,6 +727,143 @@ class TestContextBuilder:
 
 
 # ── Renderer Tests ───────────────────────────────────────────
+
+
+def _verified_fano(text="The 7 cyclic difference triples mod 7 form PG(2,2)."):
+    from shared.verification import VerificationOutcome, verify_fano_incidence
+
+    record = verify_fano_incidence(
+        list(range(7)), [[i, (i + 1) % 7, (i + 3) % 7] for i in range(7)],
+        source_insight_id="finite", statement_text=text,
+    )
+    assert record.outcome == VerificationOutcome.CONFIRMED
+    return _insight(iid="finite", text=text, review_record={"verification": record.to_dict()})
+
+
+async def test_digest_gate_replay_and_fresh_incorporation(loaded_store, event_bus):
+    from documenter.src.engine import DocumenterEngine
+    from shared.config import Config
+    from shared.verification import statement_digest
+
+    project = _project()
+    llm = _mock_llm()
+    engine = DocumenterEngine(loaded_store, event_bus, llm, _mock_consensus(), Config())
+    await engine.initialize()
+    original = _verified_fano()
+    await loaded_store.create_insight(original)
+    event = Event("explorer.insight.attested", _now(), "explorer", {
+        "insight_id": original.id, "statement_digest": statement_digest(original.text),
+    }, _gen_id())
+    await event_bus.publish(event)
+    assert engine._insight_queue.get_nowait() == original.id
+    item, = await engine._planner.plan_cycle(project.id)
+
+    fresh = _verified_fano("The seven cyclic triples mod 7 form a Fano plane.")
+    await loaded_store.update_insight(original.id, text=fresh.text)
+    mutated = await loaded_store.get_insight(original.id)
+    await event_bus.publish(event)
+    await engine._on_insight_attested(replace(event, payload={"insight_id": original.id}))
+    assert engine._insight_queue.empty()
+    assert await engine._planner.plan_cycle(project.id) == []
+    await engine._processor.incorporate_insight(mutated, project)
+    await engine._execute_item(item, project)
+    assert await loaded_store.list_sections(project.id) == []
+    assert await loaded_store.get_insight(original.id) == mutated
+    assert engine._planner.llm_invocations == 0
+    llm.send_structured.assert_not_awaited()
+
+    await loaded_store.update_insight(original.id, review_record=fresh.review_record)
+    await event_bus.publish(event)
+    assert engine._insight_queue.empty()
+    current = replace(event, payload={"insight_id": fresh.id, "statement_digest": statement_digest(fresh.text)})
+    await event_bus.publish(current)
+    assert engine._insight_queue.get_nowait() == fresh.id
+    item, = await engine._planner.plan_cycle(project.id)
+    await engine._execute_item(item, project)
+    saved, = await loaded_store.list_sections(project.id)
+    assert saved.source_insight_id == fresh.id
+    assert (await loaded_store.get_insight(fresh.id)).status == InsightStatus.INCORPORATED
+    assert engine._planner.new_invocations == 2
+    assert engine._planner.completed_reviews == 0
+
+
+@pytest.mark.parametrize("strict,record,digest", [
+    (True, None, False), (False, {"verification": None}, False), (False, None, True),
+])
+async def test_digest_gate_missing_evidence(loaded_store, event_bus, strict, record, digest):
+    from documenter.src.engine import DocumenterEngine
+    from shared.config import Config
+    from shared.verification import statement_digest
+
+    config = Config()
+    config._data = {"documenter": {"require_verified_attestation": strict}}
+    engine = DocumenterEngine(loaded_store, event_bus, _mock_llm(), _mock_consensus(), config)
+    insight = _insight(review_record=record)
+    await loaded_store.create_insight(insight)
+    payload = {"insight_id": insight.id}
+    if digest:
+        payload["statement_digest"] = statement_digest(insight.text)
+    await engine._on_insight_attested(Event("explorer.insight.attested", _now(), "explorer", payload, _gen_id()))
+    assert engine._insight_queue.empty()
+    assert await engine._planner.plan_cycle(insight.project_id) == []
+    await engine._processor.incorporate_insight(insight, _project())
+    assert engine._planner.llm_invocations == 0
+    assert await loaded_store.list_sections(insight.project_id) == []
+
+
+@pytest.mark.parametrize("report,revise", [
+    ('{"understood":true,"undefined_jargon":["incidence"]}', True),
+    ('{"understood":false,"undefined_jargon":[]}', True),
+    ('{"understood":true,"undefined_jargon":[]}', False),
+])
+async def test_companion_and_blind_reader(loaded_store, event_bus, tmp_path, report, revise):
+    from documenter.src.engine import DocumenterEngine
+    from shared.config import Config
+    from shared.verification import statement_digest
+
+    project = _project()
+    config = Config()
+    config._data = {"documenter": {"blind_reader_enabled": True}}
+    llm, consensus = _mock_llm(), _mock_consensus()
+    engine = DocumenterEngine(loaded_store, event_bus, llm, consensus, config)
+    insight = _verified_fano()
+    await loaded_store.create_insight(insight)
+    dense = "# Seven dots\nConsider incidence."
+    clear = "# Seven dots\nIncidence means a dot sits on a line.\n\nA --- B --- C"
+    proof = "Formal proof: enumerate the 21 pairs."
+    suffix = "\n\n---PROOF_ROOM---\n" + proof
+    llm.send_structured.side_effect = [_make_llm_response("{}"), _make_llm_response(report)]
+    llm.send.side_effect = [_make_llm_response(dense + suffix), _make_llm_response(clear)]
+    await engine._execute_item(WorkItem("insight", insight.id, 50), project)
+    draft_prompt = llm.send.await_args_list[0].args[1]
+    for requirement in ("Everyday Intuitive Anchor", "Concrete Worked Example", "ASCII/Mermaid",
+                        "Where the Analogy Breaks", "Honest Verification Badge", "---PROOF_ROOM---"):
+        assert requirement in draft_prompt
+    blind = llm.send_structured.await_args.args[1]
+    assert dense in blind
+    for excluded in (proof, "---PROOF_ROOM---", project.goal, insight.text):
+        assert excluded not in blind
+    assert llm.send.await_count == 1 + int(revise)
+    assert engine._planner.new_invocations == 3 + int(revise)
+    if revise:
+        assert report in llm.send.await_args.args[1]
+    section, = await loaded_store.list_sections(project.id)
+    assert section.content == (clear if revise else dense) + suffix
+    assert section.content in consensus.run.await_args.kwargs["task"].get_prompt(1, [], "one")
+
+    await engine._renderer.save(project, tmp_path)
+    main = (tmp_path / "main.md").read_text()
+    path = f"appendix/sec-{section.id}.md"
+    assert "Companion Guide" in main and f"[Proof Room]({path})" in main
+    assert ("a dot sits on a line" if revise else "Consider incidence") in main
+    assert proof not in main and "---PROOF_ROOM---" not in main and main.count("Seven dots") == 1
+    dossier = (tmp_path / path).read_text()
+    for detail in (proof, insight.id, insight.text, statement_digest(insight.text),
+                   "fano_pg22_exhaustive_v1", "checked_point_pairs", "confirmed", "../main.md"):
+        assert detail in dossier
+    await loaded_store.update_insight(insight.id, text="Different claim")
+    await engine._renderer.save(project, tmp_path)
+    assert "stale or invalid" in (tmp_path / path).read_text()
 
 
 class TestRenderer:
