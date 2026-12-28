@@ -45,6 +45,83 @@ document.addEventListener('DOMContentLoaded', function() {
     '<button type="button" onclick="window.fanoAdjustFont(0)" id="fano-font-pct" aria-label="Reset text size">' + cur + '%</button>' +
     '<button type="button" onclick="window.fanoAdjustFont(6)" aria-label="Larger text">A+</button>';
   document.body.appendChild(w);
+
+  // Inject unified persistent Left Sidebar Menu on all v3 screens (matching /dashboard & /document)
+  if (!document.querySelector('nav.sidebar') && window.location.pathname !== '/login') {
+    var path = window.location.pathname;
+    var navItems = [
+      { href: '/dashboard', icon: '&#9673;', label: 'Dashboard' },
+      { href: '/morning',   icon: '&#9728;', label: 'Morning Edition' },
+      { href: '/wiki',      icon: '&#128214;', label: 'Living Wiki' },
+      { href: '/sankalpa',  icon: '&#9678;', label: 'Sankalpa & Seeds' },
+      { href: '/map',       icon: '&#10022;', label: 'Living Map (Graph)' },
+      { href: '/steer',     icon: '&#8644;', label: 'Steer & Converse' },
+      { href: '/document',  icon: '&#128196;', label: 'Document Viewer' },
+      { href: '/feedback',  icon: '&#128172;', label: 'App Feedback' },
+      { href: '/docs',      icon: '&#63;', label: 'Guide & Docs' }
+    ];
+    var linksHtml = navItems.map(function(it) {
+      var isAct = (path === it.href) || (it.href !== '/' && path.indexOf(it.href + '/') === 0);
+      return '<a href="' + it.href + '" class="fano-gs-link' + (isAct ? ' active' : '') + '">' +
+        '<span class="fano-gs-icon">' + it.icon + '</span><span>' + it.label + '</span></a>';
+    }).join('');
+
+    var projBox = '';
+    {% if nav_projects and (nav_projects | length) > 1 %}
+    projBox = '<select class="fano-gs-projsel" aria-label="Active project" onchange="window.location.href=window.location.pathname+\'?project_id=\'+encodeURIComponent(this.value)">' +
+      {% for np in nav_projects %}
+      '<option value="{{ np.id }}" {% if active_nav_project_id == np.id %}selected{% endif %}>{{ np.name }} ({{ (project_share_map.get(np.id, 0) | int) }}%)</option>' +
+      {% endfor %}
+      '</select>';
+    {% elif nav_projects and (nav_projects | length) == 1 %}
+    projBox = '<div class="fano-gs-projlabel">{{ nav_projects[0].name }}</div>';
+    {% endif %}
+
+    var sb = document.createElement('nav');
+    sb.id = 'fano-global-sidebar';
+    sb.className = 'fano-global-sidebar';
+    sb.innerHTML =
+      '<div class="fano-gs-header">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;">' +
+          '<a href="/dashboard" class="fano-gs-brand"><span class="fano-gs-logo">F</span> Fano</a>' +
+          '<button type="button" class="fano-gs-collapse" onclick="window.fanoToggleSidebar()" title="Collapse or expand left menu">&laquo;</button>' +
+        '</div>' +
+        projBox +
+      '</div>' +
+      '<div class="fano-gs-section-title">Workspace Views</div>' +
+      '<div class="fano-gs-links">' + linksHtml + '</div>' +
+      '<div class="fano-gs-footer">' +
+        {% if g and g.user %}
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+          '<span style="font-size:12.5px;color:#b6c2d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ g.user.display_name }}</span>' +
+          '<form method="POST" action="/logout" style="margin:0;"><button type="submit" class="fano-gs-logout">Logout</button></form>' +
+        '</div>' +
+        {% else %}
+        '' +
+        {% endif %}
+      '</div>';
+    document.body.appendChild(sb);
+
+    var openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.id = 'fano-gs-openbtn';
+    openBtn.className = 'fano-gs-openbtn';
+    openBtn.innerHTML = '&#9776; Menu';
+    openBtn.onclick = function() { window.fanoToggleSidebar(); };
+    document.body.appendChild(openBtn);
+
+    var collapsed = false;
+    try { collapsed = localStorage.getItem('fano_sidebar_collapsed') === '1'; } catch (e) {}
+    if (window.innerWidth < 960) collapsed = true;
+    document.body.classList.toggle('fano-has-left-menu', !collapsed);
+    document.body.classList.toggle('fano-left-menu-collapsed', collapsed);
+
+    window.fanoToggleSidebar = function() {
+      var isCol = document.body.classList.toggle('fano-left-menu-collapsed');
+      document.body.classList.toggle('fano-has-left-menu', !isCol);
+      try { localStorage.setItem('fano_sidebar_collapsed', isCol ? '1' : '0'); } catch (e) {}
+    };
+  }
 });
 
 window.MathJax = {
@@ -252,5 +329,172 @@ document.addEventListener('toggle', function(ev) {
     font-family: var(--fano-sans);
     cursor: pointer;
     outline: none;
+  }
+  /* Unified Persistent Left Sidebar Menu across all v3 views */
+  .fano-global-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 248px;
+    background: #121722;
+    border-right: 1px solid #283347;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 0 14px;
+    z-index: 1000;
+    overflow-y: auto;
+    font-family: var(--fano-sans);
+    transition: transform 0.18s ease;
+  }
+  body.fano-left-menu-collapsed .fano-global-sidebar {
+    transform: translateX(-100%);
+  }
+  body.fano-has-left-menu {
+    padding-left: 248px;
+  }
+  @media (min-width: 960px) {
+    body.fano-has-left-menu > nav:not(.fano-global-sidebar):not(.sidebar) {
+      display: none !important;
+    }
+  }
+  .fano-gs-header {
+    padding: 0 16px 16px;
+    border-bottom: 1px solid #283347;
+    margin-bottom: 10px;
+  }
+  .fano-gs-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #f1f5fb !important;
+    text-decoration: none !important;
+  }
+  .fano-gs-logo {
+    width: 25px;
+    height: 25px;
+    border-radius: 6px;
+    background: #bc8cff;
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .fano-gs-collapse {
+    background: transparent;
+    border: 1px solid #2c384e;
+    color: #9fb0c7;
+    border-radius: 5px;
+    padding: 2px 8px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .fano-gs-collapse:hover { background: #1e2738; color: #ecc067; }
+  .fano-gs-projsel {
+    margin-top: 12px;
+    width: 100%;
+    background: #1a2232;
+    color: #f1f5fb;
+    border: 1px solid #2f3b52;
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: var(--fano-sans);
+    cursor: pointer;
+  }
+  .fano-gs-projlabel {
+    margin-top: 10px;
+    padding: 6px 10px;
+    background: #192131;
+    border: 1px solid #2a354a;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: #5fd1c3;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .fano-gs-section-title {
+    padding: 6px 16px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #8f9db2;
+  }
+  .fano-gs-links {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .fano-gs-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8.5px 16px;
+    color: #b8c4d6 !important;
+    font-size: 14.2px;
+    font-weight: 500;
+    text-decoration: none !important;
+    border-left: 3px solid transparent;
+    transition: background 0.12s, color 0.12s;
+  }
+  .fano-gs-link:hover {
+    background: #1d2536;
+    color: #ffffff !important;
+  }
+  .fano-gs-link.active {
+    background: rgba(104, 176, 255, 0.13);
+    color: #ffffff !important;
+    border-left-color: #ecc067;
+    font-weight: 600;
+  }
+  .fano-gs-icon {
+    width: 18px;
+    text-align: center;
+    font-size: 14px;
+    color: #ecc067;
+    flex-shrink: 0;
+  }
+  .fano-gs-footer {
+    margin-top: auto;
+    padding: 14px 16px 4px;
+    border-top: 1px solid #283347;
+  }
+  .fano-gs-logout {
+    background: #1d2536;
+    border: 1px solid #2f3b52;
+    border-radius: 5px;
+    color: #b6c2d4;
+    font-size: 11.5px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-family: var(--fano-sans);
+  }
+  .fano-gs-logout:hover { color: #fff; border-color: #ecc067; }
+  .fano-gs-openbtn {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 999;
+    background: rgba(18, 23, 34, 0.94);
+    color: #ecc067;
+    border: 1px solid #334057;
+    border-radius: 7px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: var(--fano-sans);
+    cursor: pointer;
+    display: none;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.4);
+  }
+  body.fano-left-menu-collapsed .fano-gs-openbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>
