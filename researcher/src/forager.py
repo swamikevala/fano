@@ -39,10 +39,34 @@ log = get_logger("researcher", "forager")
 # mathematics, Kashmiri Shaivism, Carnatic Shruti/Svara, Panini/Sanskrit, and Riemann
 AUTOPILOT_CURIOSITY_TRACKS: tuple[dict[str, str], ...] = (
     {
+        "track": "cl03_balanced_cube_and_hidden_zero",
+        "provider": "arxiv",
+        "query": "all:\"Clifford algebra\" AND (all:\"Cl(0,3)\" OR all:\"biquaternion\" OR all:\"Fano plane\")",
+        "rationale": "Investigate Cl(0,3) Clifford product grades, rotors, and hidden bivector/pseudoscalar structure behind vanishing scalar projections.",
+    },
+    {
+        "track": "primes_235_time_and_svara",
+        "provider": "wikipedia",
+        "query": "Hindu units of time muhurta ghatika truti prana",
+        "rationale": "Examine why Vedic/scriptural time units factor exclusively into primes {2, 3, 5} and how cyclic rotational time links to 5-limit svara ratios.",
+    },
+    {
+        "track": "primes_235_time_and_svara",
+        "provider": "wikipedia",
+        "query": "Five-limit tuning just intonation svara shruti ratios",
+        "rationale": "Connect {2,3,5}-smooth musical svara frequency lattices (2^a 3^b 5^c) to rotational closure and comma drift.",
+    },
+    {
+        "track": "subtle_energy_body_nadis_chakras",
+        "provider": "wikipedia",
+        "query": "Nadi yoga Ida Pingala Sushumna 72000 chakras",
+        "rationale": "Study the triadic Ida-Pingala-Susumna axis, 7 primary chakras, and 72,000 = 2^6 * 3^2 * 5^3 nadi branching architecture.",
+    },
+    {
         "track": "kashmiri_shaivism_pratyabhijna",
         "provider": "wikipedia",
         "query": "Pratyabhijñāhṛdayam Kshemaraja recognition philosophy",
-        "rationale": "Explore Kṣemarāja's self-recognition (Pratyabhijñā) and triadic knower-knowing-known closure.",
+        "rationale": "Explore Kṣemarāja's self-recognition (Pratyabhijñā) — how consciousness knows itself through Knower-Knowing-Known.",
     },
     {
         "track": "carnatic_music_shruti",

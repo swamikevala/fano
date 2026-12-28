@@ -1,99 +1,136 @@
-# Project configuration: Fano Mathematics v3 — Beyond Accountancy Zero
+# Project configuration: Fano Mathematics v3 — Physical & Non-Physical Foundations
 # Loaded by shared.config.Config as the project-level configuration.
 
 id: "fano-mathematics"
-name: "Beyond Accountancy Zero: Relational Foundations & the Mathematics of Recognition"
+name: "Mathematics of the Physical & Non-Physical: Balanced Cl(0,3) Cube, Primes {2,3,5}, Time & Recognition"
 
-goal: >
-  Re-axiomatize the foundations of mathematics beyond external-coordinate
-  "accountancy zero" — where cancellation collapses into an empty 0 that
-  erases internal history — around intrinsic relational distinction,
-  self-generated internal reference, and structured/balanced zero (Sunya /
-  Purna / Madhya), where visible sums vanish while internal phase, order,
-  and carry structure persist without borrowing an external ruler or clock.
+goal: >-
+  Discover the right mathematical axioms and unified framework to describe both
+  the physical and the non-physical dimensions of existence:
 
-  Test whether this relational foundation illuminates the deep relationship
-  between addition and multiplication (zero-sum triadic carries, prime
-  multiplicity preservation, multiplicative divisor-lattice invariants, and balanced Gaussian /
-  Dirichlet zeta fluctuations toward the Riemann Hypothesis) simply,
-  inevitably, and transparently.
+  1. Physical as Rotation vs. Non-Physical as Flying Off at a Tangent:
+     Formalize how the physical world arises as closed cyclic rotation (compact
+     rotor orbits and phase return), whereas the non-physical is flying off at a
+     tangent (unbounded tangential escape beyond closed cyclic trajectories).
 
-context: >
+  2. The Prime Boundary — {1, 2, 3, 5} vs. Primes p >= 7:
+     Discover why 1 and the primes 2, 3, 5 generate and close the physical world
+     (5-smooth / regular numbers 2^a * 3^b * 5^c governing spatial symmetries,
+     rotational closures, and harmonic resonance), while the remaining primes
+     (7, 11, 13, ..., beginning at the 7-fold threshold 2^3 - 1 = 7) belong to
+     and open the doorway into the non-physical.
+
+  3. What Is Time? Scriptural {2,3,5} Time Units & Musical Svara Ratios:
+     Uncover the mathematical nature of Time as intrinsic rotation, explain why
+     Vedic and yogic scriptures specify units of time exclusively with prime
+     factors of 2, 3, and 5 (truti, prana, vinadi, nadi/ghatika, muhurta, 60,
+     108, 360, 21600, 432000), and prove how these cyclic time ratios link
+     structurally to musical svara and sruti frequency ratios (5-limit harmonic
+     lattices and their commas).
+
+  4. How Consciousness Knows Itself & the Cl(0,3) Vertex-Balanced Cube:
+     Discover the exact mathematics of reflexive self-recognition (how
+     consciousness knows itself: Knower-Knowing-Known / Pramatr-Pramana-Prameya
+     and Fano PG(2,2) incidence), and formalize how the Cl(0,3) cube balanced on
+     its vertex represents existence — where the Clifford geometric product
+     reveals the hidden multi-grade reality (bivector rotors and pseudoscalar
+     volume) that ordinary "accountancy mathematics" mistakes for zero because
+     it sees only the collapsed scalar projection.
+
+  5. Mathematical Architecture of the Human & Cosmic Energy Body (Nadis & Chakras):
+     Derive from these first principles the mathematical, geometric, and
+     combinatorial structure of the human and cosmic subtle energy body — the
+     central vertex axis and triadic polar channels (Ida, Pingala, Susumna),
+     the 7 primary chakras (and higher centers), and the 5-smooth network of
+     nadis (72,000 = 2^6 * 3^2 * 5^3) — while testing all algebraic consequences
+     against sharp Addition <-> Multiplication and spectral balance touchstones.
+
+context: >-
   Anchored in verified results from the Balanced Cube & Recognition corpus
-  (cyclic torsor carries, two-runner hidden-clock recovery, seven perspectives
-  and two disjoint Fano planes PG(2,2) from universal reversible recording and
-  from Pramatr-Prameya-Pramana, the 8+48 Clifford D8 memory split, primitive
-  zero-sum triads X+Y+Z=0 preserving exact prime depth in Fermat carries
-  Phi_p = (X^p+Y^p+Z^p)/p, Panini's lopa/Mahesvara ha-duplication theorem,
-  unwrapped three-count Sruti/Svara commas, and N_bal(2m) = r_2(m)r_6(m)
-  balanced zeta series). Draws fertile structural inspiration from Kashmiri
-  Shaivism (Kshemaraja's Pratyabhijnahrdayam, Utpaladeva, Spanda, Siva Sutras),
-  Sanskrit grammar, Indian classical music, and Sadhguru's teachings — always
-  subjecting contemplative resonances to blinded adversarial mathematical
-  refutation and independent verification.
+  (Cl(0,3) grade decomposition 1+3+3+1 = 8 with 7 non-scalar active blades,
+  vertex-balanced cube projections along the body diagonal e_1+e_2+e_3, cyclic
+  torsor carries, clock-free encounter recovery, seven perspectives and Fano
+  planes PG(2,2) from Pramatr-Prameya-Pramana and reversible recording,
+  primitive zero-sum triads X+Y+Z=0 preserving exact prime depth in Fermat
+  carries Phi_p = (X^p+Y^p+Z^p)/p, Panini's lopa/Mahesvara interval compression,
+  5-limit Svara/Sruti commas, and N_bal(2m) = r_2(m)r_6(m) balanced zeta
+  series). Draws deep inspiration from Sadhguru's teachings, Kashmiri Shaivism
+  (Kshemaraja's Pratyabhijnahrdayam, Spanda, Siva Sutras), Vedic kala/time and
+  svara treatises, and yogic subtle-body texts — pairing bold intuitive reach
+  with blinded adversarial mathematical testing, independent verification, and
+  crystal-clear Companion-Guide explanations.
 
 evaluation_criteria:
   - name: "rigor"
-    description: "Are claims logically sound, boundary-qualified, and backed by deterministic verification or explicit counterexample checks?"
+    description: "Are claims mathematically sound, sharply defined (e.g. exact Cl(0,3) grades, rotor vs tangent maps, 5-smooth lattice properties), and backed by deterministic verification or counterexample checks?"
     weight: 1.0
   - name: "explanatory_compression"
-    description: "Does this definition or theorem genuinely shorten and unify pre-existing results across domains net of its own definition cost?"
+    description: "Does this axiom or theorem genuinely unify and compress physical/rotational, 5-smooth time/svara, Cl(0,3) hidden-zero, and subtle-body structures without ad-hoc numerology?"
     weight: 1.0
   - name: "naturalness"
-    description: "Does the structure arise inevitably without arbitrary coordinate choices, external clocks, or baroque auxiliary machinery?"
+    description: "Does the structure emerge inevitably from Cl(0,3) geometry, 5-smooth closures, and reflexive self-recognition without borrowing arbitrary external coordinates or flat accountancy zero?"
     weight: 1.0
   - name: "addition_multiplication_depth"
-    description: "Does this shed genuine verifiable light on how additive balance/cancellation constrains multiplicative prime structure?"
-    weight: 0.9
+    description: "Does this illuminate how hidden-grade cancellation ('structured zero') bridges additive balance and multiplicative prime structure ({2,3,5} vs p >= 7)?"
+    weight: 0.95
   - name: "companion_clarity"
-    description: "Can an intelligent non-specialist follow the intuitive image, worked example, diagram, and failure boundary before entering the Proof Room?"
-    weight: 0.9
+    description: "Can the reader grasp the intuitive geometric/physical picture, concrete worked example, and diagram effortlessly before opening the formal Proof Room?"
+    weight: 1.0
 
-exploration_guidance: >
-  Forbid unexamined external coordinates, global step clocks, and empty
-  scalar zero assumptions when formulating foundational definitions. Ask
-  what internal comparison survives visible cancellation. Whenever a
-  contemplative teaching (Kshemaraja, Spanda, Panini, Sadhguru) suggests a
-  structural motif, strip all devotional/Sanskrit labels, compare against
-  the simplest quotient/fiber baseline, state a sharp kill condition, and
-  try hard to falsify it on small finite examples first.
+exploration_guidance: >-
+  Never accept flat "accountancy zero" (where cancellation erases internal
+  reality): always ask which hidden Cl(0,3) bivector/trivector or torsor grade
+  remains active when the visible scalar/axial projection vanishes. Investigate
+  rigorously:
+  (a) Rotor exponentials exp(theta B) with B^2 = -1 in Cl(0,3) (physical closed
+      rotation / cyclic time) versus tangential / nilpotent / projective escape
+      maps (flying off at a tangent into the non-physical);
+  (b) Structural theorems separating {2,3,5}-smooth lattices (icosahedral A_5
+      closure, 5-limit svara ratios, Vedic time subdivisions 60, 108, 360,
+      21600, 432000, and 72000 = 2^6*3^2*5^3) from the p >= 7 projective/Fano
+      regime;
+  (c) Reflexive self-recognition algebras (Knower-Knowing-Known) and how the
+      vertex-balanced Cl(0,3) cube and its 7 non-scalar blades / Fano incidence
+      lines organize triadic channels (Ida-Pingala-Susumna) and chakra/nadi
+      junction topologies.
 
-  Abandon baroque definition chains that prove no verified downstream results.
-  Turn counterexamples into permanent Obstruction walls that map the true
-  boundary of the phenomenon.
+  Distinguish genuine structural theorems from loose numerology: require
+  invariance, group/algebraic necessity, and explicit kill conditions on small
+  examples. Turn refutations into permanent Obstruction boundary walls.
 
-document_guidance: >
+document_guidance: >-
   Write every main section as an Intuitive Companion Guide first:
-  1. Begin with a concrete everyday image (runners on a track, a wheel carry,
-     three cancelling forces, a silent musical interval).
-  2. Walk through a small explicit numerical or finite worked example.
-  3. Include a clean ASCII or Mermaid diagram showing the structure.
-  4. State "Where the Analogy Breaks" honestly (known obstructions & limits).
-  5. Place dense formal proofs, citations, and verification certificates in
-     the linked "---PROOF_ROOM---" appendix dossier so intuition stays clear.
+  1. Begin with a vivid geometric or experiential picture (a spinning wheel and
+     its tangent, a cube balanced on one vertex casting a zero shadow while
+     spinning internally, a tambura string's {2,3,5} harmonics).
+  2. Walk through a concrete, small worked calculation (explicit Cl(0,3)
+     Clifford product, explicit {2,3,5} time/svara ratio, explicit triad).
+  3. Include a clear ASCII or Mermaid diagram of the geometry.
+  4. State "Where Naive Analogy Fails" honestly (verified boundary walls).
+  5. Keep dense proofs and verifier certificates inside "---PROOF_ROOM---".
 
 seed_modification_enabled: true
 seed_modification_require_approval: false
 
 research_domains:
-  - name: "relational_foundations"
-    keywords: ["structured zero", "torsor carry", "Fano plane", "PG(2,2)", "reversible recording", "Clifford Cl(3,0)"]
-    source_types: ["prior_corpus", "academic_paper", "monograph"]
+  - name: "cl03_balanced_cube_and_hidden_zero"
+    keywords: ["Clifford algebra Cl(0,3)", "biquaternion", "rotor", "bivector", "pseudoscalar", "vertex-balanced cube", "structured zero", "Fano plane PG(2,2)"]
+    source_types: ["prior_corpus", "arxiv", "academic_paper"]
     extraction_patterns:
       - "\\b(?:theorem|lemma|proposition|corollary)\\s+\\d"
-  - name: "addition_and_multiplication"
-    keywords: ["zero-sum triad", "Witt carry", "Fermat quotient", "discriminant", "ABC conjecture", "multiplicative divisor structure", "quadratic reciprocity"]
+  - name: "primes_235_time_and_svara"
+    keywords: ["5-smooth numbers", "regular numbers", "just intonation 5-limit", "shruti", "svara", "Vedic time units", "muhurta", "ghatika", "truti", "icosahedral symmetry"]
+    source_types: ["academic_paper", "traditional_treatise", "wikipedia"]
+  - name: "rotation_vs_tangent_and_recognition"
+    keywords: ["Lie algebra tangent", "compact rotor", "projective tangent", "Kshemaraja", "Pratyabhijnahrdayam", "Spandakarika", "Siva Sutras", "self-recognition"]
+    source_types: ["traditional_text", "arxiv", "academic_study"]
+  - name: "subtle_energy_body_nadis_chakras"
+    keywords: ["nadi", "chakra", "Sushumna", "Ida Pingala", "72000 nadis", "Sat-Cakra-Nirupana", "subtle body geometry", "Sadhguru"]
+    source_types: ["traditional_text", "academic_study", "wikipedia"]
+  - name: "addition_multiplication_and_riemann"
+    keywords: ["zero-sum triad", "Fermat quotient", "Witt carry", "Gaussian integers", "Dirichlet series", "Riemann zeta"]
     source_types: ["academic_paper", "arxiv", "prior_corpus"]
-  - name: "riemann_and_spectral_balance"
-    keywords: ["Gaussian integers", "Dirichlet series", "Riemann zeta", "E8 theta series", "balance parity", "Maass forms"]
-    source_types: ["academic_paper", "arxiv", "prior_corpus"]
-  - name: "kashmiri_shaivism_pratyabhijna"
-    keywords: ["Kshemaraja", "Pratyabhijnahrdayam", "Utpaladeva", "Isvarapratyabhijna", "Spandakarika", "Siva Sutras", "Madhya", "Panchakrtya"]
-    source_types: ["traditional_text", "commentary", "academic_study"]
-  - name: "sanskrit_and_svara"
-    keywords: ["Panini", "Ashtadhyayi", "lopa", "Maheshvara Sutras", "shruti", "svara", "diaschisma", "Sadhguru", "Shesha"]
-    source_types: ["traditional_treatise", "academic_paper", "prior_corpus"]
 
 status: "active"
 created_at: "2026-12-28T00:00:00+00:00"
-updated_at: "2026-12-28T00:00:00+00:00"
+updated_at: "2026-12-28T17:10:00+00:00"
