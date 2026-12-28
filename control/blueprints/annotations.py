@@ -124,3 +124,25 @@ def create_annotation():
     })
 
     return ok(serialize(annotation), status=201)
+
+
+@bp.route("/annotations/<annotation_id>", methods=["DELETE"])
+def delete_annotation(annotation_id: str):
+    store = get_store()
+    annotation = run_async(store.get_annotation(annotation_id))
+    if annotation is None:
+        return err("Annotation not found", "NOT_FOUND", 404)
+    denied = check_project_access(annotation.project_id)
+    if denied:
+        return denied
+
+    try:
+        run_async(store.delete_annotation(annotation_id))
+    except StoreError as exc:
+        return err(str(exc), "NOT_FOUND", 404)
+
+    publish_event("user.annotation.deleted", {
+        "annotation_id": annotation_id,
+        "project_id": annotation.project_id,
+    })
+    return ok({"deleted": True, "id": annotation_id})

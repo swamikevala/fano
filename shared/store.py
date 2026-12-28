@@ -662,6 +662,13 @@ class StateStore(SourceStoreMixin, StateStoreInterface):
             sql, vals, missing=f"annotations {annotation_id} not found or invalid section ownership",
         )
 
+    async def delete_annotation(self, annotation_id: str) -> None:
+        await self._execute_write(
+            "DELETE FROM annotations WHERE id = ?",
+            (annotation_id,),
+            missing=f"Annotation {annotation_id} not found",
+        )
+
     async def list_annotations(self, project_id: str, status: AnnotationStatus | None = None) -> list[Annotation]:
         if status:
             rows = await self._get_rows("annotations", "project_id=? AND status=?", (project_id, _enum_val(status)))

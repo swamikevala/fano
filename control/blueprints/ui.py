@@ -22,7 +22,7 @@ from shared.models import (
 )
 from shared.store import StateStore
 
-from .helpers import get_config, get_store
+from .helpers import get_config, get_store, is_current_user_owner
 
 bp = Blueprint("ui", __name__, url_prefix="")
 
@@ -32,7 +32,7 @@ def _resolve_active_project(store):
     project = None
     user = getattr(g, "user", None)
     owner_id = user.id if user else None
-    is_admin_owner = bool(user and user.username in ("dev", "swami"))
+    is_admin_owner = is_current_user_owner()
     if project_id:
         project = run_async(store.get_project(project_id))
         if project and project.owner_id is not None and owner_id and project.owner_id != owner_id and not is_admin_owner:
@@ -48,12 +48,7 @@ def _resolve_active_project(store):
 
 
 def _is_owner(project) -> bool:
-    user = getattr(g, "user", None)
-    if user and user.username in ("dev", "swami"):
-        return True
-    if project is None or project.owner_id is None:
-        return False
-    return bool(user and user.id == project.owner_id)
+    return is_current_user_owner(project)
 
 
 def _split_companion_and_proof(content: str) -> tuple[str, str]:

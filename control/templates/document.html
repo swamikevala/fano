@@ -867,7 +867,10 @@ mjx-container[display="true"] {
       </div>
       <div class="annotation-card-footer">
         <span>Attempts: <span class="attempt-count">{{ ann.attempt_count }}</span></span>
-        <span>{{ ann.type.value }}</span>
+        <span style="display:inline-flex; align-items:center; gap:8px;">
+          <span>{{ ann.type.value }}</span>
+          <button type="button" onclick="deleteDocAnnotation(event, '{{ ann.id }}')" style="background:transparent; border:1px solid var(--border); color:var(--text-secondary); border-radius:4px; padding:2px 8px; font-size:11.5px; cursor:pointer;" title="Delete annotation">&#128465; Delete</button>
+        </span>
       </div>
     </div>
     {% endfor %}
@@ -1081,6 +1084,18 @@ function setupAnnotationForm() {
     })
     .catch(function(err) { alert('Request failed: ' + err.message); });
   });
+}
+
+function deleteDocAnnotation(ev, annId) {
+  if (ev) ev.stopPropagation();
+  if (!confirm('Delete this annotation?')) return;
+  fetch('/api/annotations/' + encodeURIComponent(annId), { method: 'DELETE' })
+    .then(function(res) { return res.json(); })
+    .then(function(json) {
+      if (json.ok) window.location.reload();
+      else alert('Error: ' + (json.error || 'Could not delete annotation'));
+    })
+    .catch(function(err) { alert('Request failed: ' + err.message); });
 }
 
 /* Fallback if MathJax fails to load */

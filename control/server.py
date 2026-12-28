@@ -68,9 +68,22 @@ def create_app(
     """
     app = Flask(__name__)
 
-    # Secret key for session cookies
+    # Secret key for session cookies (auto-generate & persist cryptographic secret in DB if placeholder)
+    import secrets
+    from control.async_utils import run_async
     secret = config.get("auth.secret_key", "") if hasattr(config, "get") else ""
-    app.secret_key = secret or os.urandom(32)
+    if not secret or secret == "change-me-in-production":
+        try:
+            saved_secret = run_async(store.get_setting("auth.session_secret_key"))
+            if not saved_secret:
+                saved_secret = secrets.token_hex(32)
+                run_async(store.set_setting("auth.session_secret_key", saved_secret))
+            secret = saved_secret
+        except Exception:
+            secret = secrets.token_hex(32)
+    app.secret_key = secret
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
     # Stash dependencies where blueprints can reach them
     app.config["state_store"] = store

@@ -696,9 +696,19 @@ def check_watchdog(
     launch = spawner or _default_spawn
     restarted_daemon = False
     restarted_ui = False
+    restarted_tunnel = False
     fano_cmd = [sys.executable, "-m", "orchestrator.src.cli", "--root", str(root), "--db", str(db_path)]
     wlog_dir = root / "logs"
     wlog_dir.mkdir(parents=True, exist_ok=True)
+
+    # Optional public Cloudflare tunnel supervision (when data/cloudflared_fano.yml is configured)
+    cf_cfg = data_dir / "cloudflared_fano.yml"
+    cf_pid_file = data_dir / "cloudflared_fano.pid"
+    tunnel_configured = cf_cfg.exists() and Path("/usr/local/bin/cloudflared").exists()
+    tunnel_healthy = True
+    if tunnel_configured:
+        cf_pid = int(cf_pid_file.read_text().strip()) if cf_pid_file.exists() and cf_pid_file.read_text().strip().isdigit() else 0
+        tunnel_healthy = _pid_alive(cf_pid)
 
     # Capture pre-restart RCA dossier whenever daemon or UI is unhealthy!
     incident_reasons: list[str] = []
@@ -710,6 +720,8 @@ def check_watchdog(
         incident_reasons.append("daemon_log_contains_critical_or_fatal")
     if not ui_healthy:
         incident_reasons.append(f"ui_unreachable_or_5xx(url={ui_url})")
+    if tunnel_configured and not tunnel_healthy:
+        incident_reasons.append("cloudflared_public_tunnel_down")
 
     hb_snapshot = None
     if hb_path.exists():
@@ -731,6 +743,22 @@ def check_watchdog(
         launch([*fano_cmd, "ui", "--host", host, "--port", str(port)])
         restarted_ui = True
 
+    if auto_restart and tunnel_configured and not tunnel_healthy and spawner is None:
+        import pwd
+        real_home = pwd.getpwuid(os.getuid()).pw_dir
+        cf_out = open(wlog_dir / "cloudflared_fano.log", "a", encoding="utf-8")
+        cf_env = {**os.environ, "HOME": real_home}
+        cf_proc = subprocess.Popen(
+            ["/usr/local/bin/cloudflared", "--no-autoupdate", "--config", str(cf_cfg), "tunnel", "run"],
+            cwd=str(root),
+            env=cf_env,
+            stdout=cf_out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        cf_pid_file.write_text(f"{cf_proc.pid}\n", encoding="utf-8")
+        restarted_tunnel = True
+
     if incident_reasons:
         capture_rca_incident(
             wlog_dir,
@@ -741,19 +769,22 @@ def check_watchdog(
                 "auto_restart_enabled": auto_restart,
                 "restarted_daemon": restarted_daemon,
                 "restarted_ui": restarted_ui,
+                "restarted_tunnel": restarted_tunnel,
             },
             heartbeat=hb_snapshot,
         )
 
     record = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "status": "healthy" if (daemon_healthy and ui_healthy) else ("restarted" if (restarted_daemon or restarted_ui) else "degraded"),
+        "status": "healthy" if (daemon_healthy and ui_healthy and tunnel_healthy) else ("restarted" if (restarted_daemon or restarted_ui or restarted_tunnel) else "degraded"),
         "daemon_healthy": daemon_healthy,
         "log_healthy": not log_fatal,
         "ui_healthy": ui_healthy,
+        "tunnel_healthy": tunnel_healthy,
         "heartbeat_age_seconds": hb_age,
         "restarted_daemon": restarted_daemon,
         "restarted_ui": restarted_ui,
+        "restarted_tunnel": restarted_tunnel,
         "stop_requested": False,
     }
     with open(wlog_dir / "watchdog.log", "a", encoding="utf-8") as wf:
@@ -863,6 +894,41 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                 for s in seeds
             ], indent=2))
             return 0
+
+        if args.cmd == "user":
+            from werkzeug.security import generate_password_hash
+            raw_accts = await store.get_setting("auth.local_accounts")
+            accts = json.loads(raw_accts) if raw_accts else {}
+            if args.user_action == "list":
+                print(json.dumps({
+                    u: {"role": v.get("role"), "display_name": v.get("display_name")}
+                    for u, v in accts.items()
+                }, indent=2))
+                return 0
+            if args.user_action == "remove":
+                accts.pop(args.username.strip().lower(), None)
+                await store.set_setting("auth.local_accounts", json.dumps(accts))
+                print(json.dumps({"removed": args.username.strip().lower()}))
+                return 0
+            if args.user_action == "set":
+                uname = args.username.strip().lower()
+                dname = args.display_name or args.username.strip()
+                accts[uname] = {
+                    "password_hash": generate_password_hash(args.password),
+                    "role": args.role,
+                    "display_name": dname,
+                }
+                await store.set_setting("auth.local_accounts", json.dumps(accts))
+                existing_u = await store.get_user_by_username(uname)
+                if existing_u is None:
+                    await store.create_user(User(
+                        id=generate_id(),
+                        username=uname,
+                        display_name=dname,
+                        created_at=datetime.now(timezone.utc),
+                    ))
+                print(json.dumps({"configured_user": uname, "role": args.role, "display_name": dname}))
+                return 0
 
         if args.cmd == "allowance":
             if args.allowance_action == "set":
@@ -1141,6 +1207,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     lp = sub.add_parser("logs", help="Inspect structured operational telemetry & post-deployment RCA incidents")
     lp.add_argument("logs_action", nargs="?", default="summary", choices=["summary", "rca"])
+
+    usrp = sub.add_parser("user", help="Manage hashed password accounts for public collaborator hosting")
+    usrsub = usrp.add_subparsers(dest="user_action", required=True)
+    usrsub.add_parser("list")
+    urm = usrsub.add_parser("remove")
+    urm.add_argument("username")
+    uset = usrsub.add_parser("set")
+    uset.add_argument("username")
+    uset.add_argument("password")
+    uset.add_argument("--role", default="collaborator", choices=["owner", "collaborator"])
+    uset.add_argument("--display-name", default=None)
 
     up = sub.add_parser("ui", help="Run the Fano v3 Web UI on 127.0.0.1:8080")
     up.add_argument("--host", default="127.0.0.1")

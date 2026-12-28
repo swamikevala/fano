@@ -16,7 +16,7 @@ from control.async_utils import run_async
 from shared.logging import summarize_operational_logs
 from shared.models import ProjectStatus
 
-from .helpers import err, get_config, get_store, ok, ok_list, paginate, publish_event, serialize
+from .helpers import err, get_config, get_store, is_current_user_owner, ok, ok_list, paginate, publish_event, require_owner_access, serialize
 
 bp = Blueprint("status_v2", __name__, url_prefix="/api/status")
 
@@ -24,19 +24,9 @@ bp = Blueprint("status_v2", __name__, url_prefix="/api/status")
 def _require_project_owner() -> tuple | None:
     """Ensure only the project owner (never a collaborator/viewer) can alter allowance or scheduling."""
     store = get_store()
-    user = getattr(g, "user", None)
-    if user is None:
-        return err("Authentication required", "UNAUTHORIZED", 401)
-    if user.username in ("dev", "swami", "admin"):
-        return None
     projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
-    if projects:
-        proj = projects[0]
-        if proj.owner_id is None or proj.owner_id != user.id:
-            return err("Only the project owner may modify scheduling or subscription allowance", "FORBIDDEN", 403)
-    else:
-        return err("Only the owner may modify scheduling or subscription allowance", "FORBIDDEN", 403)
-    return None
+    proj = projects[0] if projects else None
+    return require_owner_access(proj)
 
 
 @bp.route("", methods=["GET"])

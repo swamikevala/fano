@@ -22,6 +22,7 @@ from .helpers import (
     err,
     get_config,
     get_store,
+    is_current_user_owner,
     ok,
     ok_list,
     paginate,
@@ -42,7 +43,11 @@ def list_findings():
         return denied
 
     store = get_store()
-    findings = run_async(store.list_findings(project_id))
+    owner_view = is_current_user_owner()
+    findings = [
+        f for f in run_async(store.list_findings(project_id))
+        if owner_view or (f.domain != "private_local" and f.finding_type != "private_prior_note")
+    ]
     findings.sort(
         key=lambda f: (
             0 if f.finding_type == "autopilot_discovery" else (1 if f.finding_type in ("established_theorem", "obstruction", "resonance_card") else 2),
@@ -81,7 +86,11 @@ def list_sources():
         return denied
 
     store = get_store()
-    sources = run_async(store.list_sources(project_id))
+    owner_view = is_current_user_owner()
+    sources = [
+        s for s in run_async(store.list_sources(project_id))
+        if owner_view or s.domain != "private_local"
+    ]
     sources.sort(
         key=lambda s: (
             0 if s.url.startswith(("http://", "https://")) else (1 if s.url.startswith("resonance://") or "#" in s.url else 2),

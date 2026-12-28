@@ -696,6 +696,35 @@ class TestAnnotations:
         assert len(loop.run_until_complete(store.list_annotations("proj-1"))) == 2
         assert len(captured) == 2
 
+    def test_delete_annotation(self, client, store, bus, loop):
+        project = _make_project()
+        loop.run_until_complete(store.create_project(project))
+
+        captured: list[Event] = []
+
+        async def handler(event: Event) -> None:
+            captured.append(event)
+
+        bus.subscribe("user.annotation.**", handler)
+
+        create_resp = client.post("/api/annotations", json={
+            "project_id": "proj-1",
+            "type": "comment",
+            "content": "to be deleted",
+            "section_id": None,
+        })
+        assert create_resp.status_code == 201
+        ann_id = create_resp.get_json()["data"]["id"]
+
+        del_resp = client.delete(f"/api/annotations/{ann_id}")
+        assert del_resp.status_code == 200
+        assert del_resp.get_json()["data"]["deleted"] is True
+        assert len(loop.run_until_complete(store.list_annotations("proj-1"))) == 0
+        assert any(e.topic == "user.annotation.deleted" for e in captured)
+
+        missing_resp = client.delete(f"/api/annotations/{ann_id}")
+        assert missing_resp.status_code == 404
+
 
 # ── Research endpoints ───────────────────────────────────────
 

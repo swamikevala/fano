@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask import Blueprint, request
+from flask import Blueprint, g, request, session
 
 from control.async_utils import run_async
 from shared.models import (
@@ -76,6 +76,10 @@ def create_seed():
     conf_str = body.get("confidence")
     confidence = Confidence(conf_str) if conf_str else None
 
+    source_val = body.get("source")
+    if not source_val and session.get("user_role") == "collaborator" and hasattr(g, "user") and g.user:
+        source_val = f"collaborator:{g.user.username}"
+
     seed = Seed(
         id=generate_id(),
         project_id=project_id,
@@ -84,7 +88,7 @@ def create_seed():
         priority=int(body.get("priority", 5)),
         tags=body.get("tags", []),
         confidence=confidence,
-        source=body.get("source"),
+        source=source_val,
         notes=body.get("notes"),
         status=SeedStatus.ACTIVE,
         parent_seed_id=body.get("parent_seed_id"),
@@ -139,7 +143,7 @@ def update_seed(seed_id: str):
 
 @bp.route("/seeds/<seed_id>", methods=["DELETE"])
 def delete_seed(seed_id: str):
-    """Soft-delete: set status to retired."""
+    """Soft-delete: set status to retired (collaborators may only delete seeds they created)."""
     store = get_store()
     existing = run_async(store.get_seed(seed_id))
     if existing is None:
@@ -147,6 +151,10 @@ def delete_seed(seed_id: str):
     denied = check_project_access(existing.project_id)
     if denied:
         return denied
+    if session.get("user_role") == "collaborator":
+        uname = g.user.username if hasattr(g, "user") and g.user else ""
+        if existing.source != f"collaborator:{uname}":
+            return err("Collaborators may only delete seeds they added themselves", "FORBIDDEN", 403)
 
     run_async(store.update_seed(seed_id, status=SeedStatus.RETIRED.value))
     return ok({"deleted": True})

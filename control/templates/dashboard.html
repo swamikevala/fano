@@ -1317,6 +1317,7 @@ html, body { max-width: 100vw; overflow-x: hidden; }
           <th>Content</th>
           <th>Attempts</th>
           <th>Status</th>
+          <th></th>
         </tr>
       </thead>
       <tbody id="annotations-tbody"><!-- JS --></tbody>
@@ -1566,7 +1567,8 @@ function loadAllData(forceRender) {
 
     var fp = [
       state.totals.seeds, state.totals.insights, state.sections.length,
-      state.annotations.length, state.totals.sources, state.totals.findings,
+      state.annotations.map(function(a) { return a.id + ':' + a.status; }).join(','),
+      state.totals.sources, state.totals.findings,
       state.sources.length, state.findings.length,
       (state.events[0] && state.events[0].timestamp) || '',
       (state.insights[0] && state.insights[0].id) || '',
@@ -1919,7 +1921,7 @@ function renderAnnotationsTable() {
     (resolvedCount ? ' \u00b7 ' + resolvedCount + ' resolved' : '');
 
   if (state.annotations.length === 0) {
-    el.innerHTML = '<tr><td colspan="5" style="text-align:center; color: var(--text-muted); padding: 24px;">No annotations yet.</td></tr>';
+    el.innerHTML = '<tr><td colspan="6" style="text-align:center; color: var(--text-muted); padding: 24px;">No annotations yet.</td></tr>';
     return;
   }
 
@@ -1940,6 +1942,7 @@ function renderAnnotationsTable() {
       '<td>' + esc(truncate(ann.content, 120)) + '</td>' +
       '<td class="attempt-count">' + (ann.attempt_count || 0) + '</td>' +
       '<td><span class="badge badge-' + esc(statusCss(ann.status)) + '">' + esc(ann.status) + '</span></td>' +
+      '<td><button class="action-btn" onclick="deleteAnnotation(\'' + esc(ann.id) + '\')" title="Delete annotation">&#128465;</button></td>' +
       '</tr>';
   }).join('');
 }
@@ -2122,7 +2125,14 @@ function dismissInsight(id) {
 function deleteSeed(id) {
   if (!confirm('Delete this seed?')) return;
   apiDelete('/api/seeds/' + id)
-    .then(function() { showToast('Seed deleted'); loadAllData(); })
+    .then(function() { showToast('Seed deleted'); loadAllData(true); })
+    .catch(function(e) { showToast('Error: ' + e.message, true); });
+}
+
+function deleteAnnotation(id) {
+  if (!confirm('Delete this annotation?')) return;
+  apiDelete('/api/annotations/' + encodeURIComponent(id))
+    .then(function() { showToast('Annotation deleted'); loadAllData(true); })
     .catch(function(e) { showToast('Error: ' + e.message, true); });
 }
 

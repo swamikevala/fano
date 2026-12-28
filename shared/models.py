@@ -666,6 +666,10 @@ class StateStoreInterface(ABC):
     async def get_annotation(self, annotation_id: str) -> Annotation | None: ...
     @abstractmethod
     async def update_annotation(self, annotation_id: str, **fields: object) -> None: ...
+
+    async def delete_annotation(self, annotation_id: str) -> None:
+        raise NotImplementedError
+
     @abstractmethod
     async def list_annotations(self, project_id: str, status: AnnotationStatus | None = None) -> list[Annotation]: ...
 

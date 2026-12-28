@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ldap3
-from flask import Blueprint, request
+from flask import Blueprint, request, session
 
 from control.async_utils import run_async
 
-from .helpers import err, get_config, get_store, ok
+from .helpers import err, get_config, get_store, ok, require_owner_access
 
 bp = Blueprint("settings", __name__, url_prefix="/api/settings")
 
@@ -17,6 +17,8 @@ _AUTH_KEYS = ("auth.ldap_server", "auth.ldap_domain", "auth.secret_key")
 @bp.route("", methods=["GET"])
 def get_settings():
     """Return all auth.* settings (DB values, falling back to config)."""
+    if session.get("user_role") == "collaborator":
+        return require_owner_access()
     store = get_store()
     config = get_config()
     saved = run_async(store.list_settings("auth."))
@@ -29,6 +31,8 @@ def get_settings():
 @bp.route("", methods=["PUT"])
 def put_settings():
     """Save auth.* settings to the database."""
+    if session.get("user_role") == "collaborator":
+        return require_owner_access()
     body = request.get_json(silent=True) or {}
     store = get_store()
 

@@ -139,13 +139,38 @@ def require_auth():
     return redirect(url_for("auth.login_page"))
 
 
+def is_current_user_owner(project=None) -> bool:
+    """Return True if the logged-in user has owner privileges (not a collaborator guest)."""
+    user = get_current_user()
+    if user is None:
+        return False
+    role = session.get("user_role")
+    if role == "collaborator":
+        return False
+    if role == "owner":
+        return True
+    if user.username in ("dev", "swami", "admin"):
+        return True
+    if project is not None and getattr(project, "owner_id", None) is not None:
+        return project.owner_id == user.id
+    return False
+
+
+def require_owner_access(project=None):
+    """Return a 403 error response if the current user is a collaborator rather than owner."""
+    if get_current_user() is None:
+        return err("Authentication required", "UNAUTHORIZED", 401)
+    if not is_current_user_owner(project):
+        return err("Owner permission required for this action", "FORBIDDEN", 403)
+    return None
+
+
 def check_project_access(project_id: str):
     """Verify the current user owns (or can collaborate on shared) project. Returns error response or None."""
     store = get_store()
     project = run_async(store.get_project(project_id))
     if project is None:
         return err("Project not found", "NOT_FOUND", 404)
-    is_admin_owner = bool(hasattr(g, "user") and g.user and g.user.username in ("dev", "swami"))
-    if project.owner_id is not None and project.owner_id != g.user.id and not is_admin_owner:
+    if project.owner_id is not None and project.owner_id != g.user.id and not is_current_user_owner(project):
         return err("Access denied", "FORBIDDEN", 403)
     return None

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask import Blueprint, g, request
+from flask import Blueprint, g, request, session
 
 from control.async_utils import run_async
 from shared.models import (
@@ -15,7 +15,7 @@ from shared.models import (
     generate_id,
 )
 
-from .helpers import check_project_access, err, get_store, ok, serialize
+from .helpers import check_project_access, err, get_store, is_current_user_owner, ok, require_owner_access, serialize
 
 bp = Blueprint("projects_v2", __name__, url_prefix="/api")
 
@@ -31,7 +31,7 @@ def list_projects():
         except ValueError:
             return err(f"Invalid status: {status_filter}", "VALIDATION_ERROR")
     owner_id = g.user.id if hasattr(g, "user") and g.user else None
-    is_admin_owner = bool(hasattr(g, "user") and g.user and g.user.username in ("dev", "swami"))
+    is_admin_owner = is_current_user_owner()
     all_projects = run_async(store.list_projects(status=ps))
     projects = [
         p for p in all_projects
@@ -43,6 +43,8 @@ def list_projects():
 
 @bp.route("/projects", methods=["POST"])
 def create_project():
+    if session.get("user_role") == "collaborator":
+        return require_owner_access()
     body = request.get_json(silent=True) or {}
     name = body.get("name")
     goal = body.get("goal")
@@ -105,6 +107,8 @@ def get_project(project_id: str):
 
 @bp.route("/projects/<project_id>", methods=["PUT"])
 def update_project(project_id: str):
+    if session.get("user_role") == "collaborator":
+        return require_owner_access()
     denied = check_project_access(project_id)
     if denied:
         return denied
