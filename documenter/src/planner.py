@@ -16,9 +16,13 @@ from typing import TYPE_CHECKING
 from shared.models import (
     AnnotationStatus,
     AnnotationType,
+    Insight,
     InsightStatus,
+    Section,
+    SectionStatus,
     WorkItem,
 )
+from shared.verification import is_insight_verified_for_current_statement, statement_digest
 
 if TYPE_CHECKING:
     from shared.config import Config
@@ -31,6 +35,12 @@ PRIORITY_REVIEW = 20
 PRIORITY_SUGGESTION = 10
 
 
+def needs_review(section: Section) -> bool:
+    return section.status != SectionStatus.STABLE or (
+        section.last_reviewed_at is not None and section.updated_at > section.last_reviewed_at
+    )
+
+
 class Planner:
     """Plans documenter work cycles with ratio-aware allocation."""
 
@@ -39,18 +49,47 @@ class Planner:
         self._config = config
         self._new_calls: int = 0
         self._review_calls: int = 0
+        self.new_invocations = 0
+        self.review_invocations = 0
+        self.completed_reviews = 0
+        self._digest_required: set[str] = set()
+
+    def passes_attestation_gate(self, insight: Insight, payload: dict | None = None) -> bool:
+        """A digest-bearing event must not fall through to legacy polling."""
+        if payload is not None and "statement_digest" in payload:
+            self._digest_required.add(insight.id)
+            if statement_digest(insight.text) != payload["statement_digest"]:
+                return False
+        if (insight.id in self._digest_required
+                or isinstance(insight.review_record, dict) and "verification" in insight.review_record
+                or self._config.get("documenter.require_verified_attestation", False) is True):
+            return is_insight_verified_for_current_statement(insight)
+        return True
+
+    @property
+    def llm_invocations(self) -> int:
+        return self.new_invocations + self.review_invocations
+
+    def record_invocation(self, category: str) -> None:
+        if category == "new":
+            self.new_invocations += 1
+        else:
+            self.review_invocations += 1
 
     def _target_new_ratio(self) -> float:
-        return self._config.get("documenter.work_allocation.new_ratio", 0.7)
+        ratio = self._config.get("documenter.work_allocation.new_ratio", None)
+        if ratio is not None:
+            return ratio
+        return self._config.get("documenter.work_allocation.new_material_percent", 70) / 100.0
 
     def _current_new_ratio(self) -> float:
-        total = self._new_calls + self._review_calls
+        total = self.llm_invocations
         if total == 0:
             return self._target_new_ratio()
-        return self._new_calls / total
+        return self.new_invocations / total
 
     def record_call(self, category: str) -> None:
-        """Track an LLM call for ratio balancing."""
+        """Legacy work-item notifications, separate from actual client invocations."""
         if category == "new":
             self._new_calls += 1
         else:
@@ -76,6 +115,8 @@ class Planner:
             project_id, status=InsightStatus.ATTESTED,
         )
         for ins in attested:
+            if not self.passes_attestation_gate(ins):
+                continue
             items.append(WorkItem(
                 type="insight", entity_id=ins.id,
                 priority=PRIORITY_INSIGHT,
@@ -83,7 +124,10 @@ class Planner:
 
         # 3. Sections needing review
         sections = await self._store.list_sections(project_id)
+        protected = {a.section_id for a in open_annotations if a.type == AnnotationType.PROTECTED}
         for sec in sections:
+            if sec.id in protected or not needs_review(sec):
+                continue
             items.append(WorkItem(
                 type="review", entity_id=sec.id,
                 priority=PRIORITY_REVIEW,

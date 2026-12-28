@@ -7,6 +7,7 @@ Subscribes to events for insight incorporation and annotation handling.
 from __future__ import annotations
 
 import asyncio
+from inspect import isawaitable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,8 +15,9 @@ from shared.logging import get_logger
 from shared.models import (
     Event,
     HealthStatus,
-    InsightStatus,
+    Insight,
     ModuleInterface,
+    Section,
 )
 
 from documenter.src.annotations import AnnotationHandler
@@ -60,6 +62,7 @@ class DocumenterEngine(ModuleInterface):
         self._planner = Planner(store, config)
         self._processor = Processor(
             store, llm_client, consensus, event_bus, self._ctx_builder, config,
+            planner=self._planner,
         )
         self._renderer = Renderer(store, config)
         self._annotation_handler = AnnotationHandler(store, event_bus)
@@ -146,7 +149,7 @@ class DocumenterEngine(ModuleInterface):
 
     async def _execute_item(self, item, project) -> bool:
         """Execute a single work item. Returns True if structure changed."""
-        if item.type == "annotation":
+        if item.type in ("annotation", "suggestion"):
             ann = await self._store.get_annotation(item.entity_id)
             if ann:
                 await self._processor.address_annotation(ann, project)
@@ -159,20 +162,25 @@ class DocumenterEngine(ModuleInterface):
                 self._planner.record_call("new")
             return True
         elif item.type == "review":
-            self._planner.record_call("review")
-            return False
-        elif item.type == "suggestion":
-            ann = await self._store.get_annotation(item.entity_id)
-            if ann:
-                await self._processor.address_annotation(ann, project)
-                self._planner.record_call("review")
-            return False
+            section = self._store.get_section(item.entity_id)
+            if isawaitable(section):
+                section = await section
+            if isinstance(section, Section) and section.id == item.entity_id:
+                if await self._processor.review_section(section, project):
+                    self._planner.completed_reviews += 1
         return False
 
     async def _on_insight_attested(self, event: Event) -> None:
         """Handler for explorer.insight.attested events."""
         insight_id = event.payload.get("insight_id")
         if insight_id:
+            insight = await self._store.get_insight(insight_id)
+            if isinstance(insight, Insight):
+                if insight.id != insight_id or not self._planner.passes_attestation_gate(insight, event.payload):
+                    return
+            elif ("statement_digest" in event.payload
+                  or self._config.get("documenter.require_verified_attestation", False) is True):
+                return
             await self._insight_queue.put(insight_id)
 
     async def _on_finding(self, event: Event) -> None:

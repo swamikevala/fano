@@ -20,22 +20,48 @@ Respond in JSON:
 - concepts: new concept names this insight establishes
 """
 
-DRAFT_SECTION = """You are a research document writer. Draft a section incorporating
-this insight into the document.
+PROOF_ROOM_MARKER = "---PROOF_ROOM---"
+
+DRAFT_SECTION = """Write a Companion Guide section for a curious first-time reader.
 
 RESEARCH GOAL: {goal}
 
 INSIGHT: {insight_text}
+SOURCE VERIFICATION: {verification}
 
 CONTEXT (relevant existing sections):
 {context}
 
-Write a clear, well-structured section with:
-- A descriptive title
-- Content that integrates this insight into the document narrative
-- References to prerequisite concepts where relevant
+Start with a short descriptive Markdown title. Connect the insight to the
+surrounding narrative and define each term before using it. Include:
+- Everyday Intuitive Anchor: start with a familiar situation.
+- Concrete Worked Example: walk through one small case step by step.
+- Visual ASCII/Mermaid Diagram: label the parts and explain how to read it.
+- Where the Analogy Breaks: explain the limits of the example.
+- Honest Verification Badge: state exactly what the source verification
+  covers. Never treat model agreement, an analogy or a diagram as proof.
 
-Respond with ONLY the section content (no metadata).
+Keep the guide self-contained. If a formal argument is available, put it
+after a line containing only ---PROOF_ROOM---. Give definitions, assumptions,
+proof steps and limitations there. Do not invent evidence.
+Respond with ONLY the section content.
+"""
+
+BLIND_READER = """Read this Companion Guide as a newcomer with no prior context.
+Can you explain it using only the text below? Return JSON with "understood"
+(boolean), "undefined_jargon" (array of strings) and "feedback" (string).
+
+{guide}
+"""
+
+CLARIFY_GUIDE = """Revise this Companion Guide once for a first-time reader.
+Define unfamiliar terms in plain language and address the reader's confusion.
+Preserve the title, example, diagram, limitations and verification badge.
+Return only the revised guide, without a proof appendix.
+
+READER FEEDBACK: {feedback}
+
+{guide}
 """
 
 REVISE_SECTION = """You are a research document editor. Revise this section based
@@ -53,6 +79,7 @@ CONTEXT (surrounding sections):
 {context}
 
 Produce a revised version of the section that addresses the annotation.
+Preserve the Companion Guide and any ---PROOF_ROOM--- separation.
 Respond with ONLY the revised content.
 """
 
@@ -69,7 +96,8 @@ CONTEXT (surrounding sections):
 {context}
 
 Does this section accurately represent the findings? Is it consistent with
-the current document? Suggest improvements if needed.
+the current document? Check the example, diagram, terminology and limits of
+the evidence. Preserve the Companion Guide and any ---PROOF_ROOM--- separation.
 
 If no changes needed, respond with "NO_CHANGES".
 Otherwise, respond with the revised content.

@@ -391,6 +391,26 @@ class TestExecuteItem:
         item = _work_item("review", "some-id")
         result = await engine._execute_item(item, mock_project)
         assert result is False
+        assert engine._planner.completed_reviews == engine._planner.llm_invocations == 0
+
+    @pytest.mark.parametrize("section", [None, MagicMock(), _section(project_id="other")])
+    async def test_work_counting_skips_invalid_section(self, engine, mock_store, mock_project, mock_llm, section):
+        mock_store.get_section.return_value = section
+        await engine._execute_item(_work_item("review", "sec-1"), mock_project)
+        mock_llm.send.assert_not_awaited()
+        assert engine._planner.completed_reviews == engine._planner.llm_invocations == 0
+
+    async def test_work_counting_annotation_and_suggestion(self, engine, mock_store, mock_project, mock_llm):
+        protected = _annotation(type=AnnotationType.PROTECTED)
+        mock_store.list_annotations.return_value = [protected]
+        mock_store.get_annotation.return_value = _annotation(aid="request")
+        await engine._execute_item(_work_item("annotation", "request"), mock_project)
+        assert engine._planner.review_invocations == 0
+        mock_store.list_annotations.return_value = []
+        mock_store.get_annotation.return_value = _annotation(aid="idea", type=AnnotationType.SUGGESTION)
+        await engine._execute_item(_work_item("suggestion", "idea"), mock_project)
+        assert engine._planner.review_invocations == mock_llm.send.await_count == 1
+        assert engine._planner.completed_reviews == 0
 
     @pytest.mark.asyncio
     async def test_suggestion_item_addressed(self, engine, mock_store, mock_project):

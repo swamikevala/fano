@@ -327,6 +327,18 @@ class TestExecuteItemCoverage:
 class TestEventHandlersCoverage:
     """Cover lines 174-176 (_on_insight_attested) and 180-182 (_on_finding)."""
 
+    @pytest.mark.parametrize("digest", [None, "matching", "stale"])
+    async def test_digest_gate_event_alone_requires_verification(self, engine, mock_store, digest):
+        from shared.verification import statement_digest
+
+        insight = _insight()
+        mock_store.get_insight.return_value = insight
+        await engine._on_insight_attested(_event("explorer.insight.attested", {
+            "insight_id": insight.id,
+            "statement_digest": statement_digest(insight.text) if digest == "matching" else digest,
+        }))
+        assert engine._insight_queue.empty()
+
     @pytest.mark.asyncio
     async def test_on_insight_attested_puts_id_in_queue(
         self, mock_store, mock_event_bus, mock_llm, mock_consensus, mock_config
