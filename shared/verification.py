@@ -679,7 +679,7 @@ def is_valid_attestation_record(
     ):
         return False
 
-    if verification.verifier != "fano_pg22_exhaustive_v1":
+    if verification.verifier not in ("fano_pg22_exhaustive_v1", "bwrap_python_sympy_v1"):
         return False
     if verification.verifier == "fano_pg22_exhaustive_v1":
         rec_points = verification.evidence.details.get("points")
@@ -691,6 +691,18 @@ def is_valid_attestation_record(
             statement_text=statement_text,
         )
         if rechecked.outcome != VerificationOutcome.CONFIRMED:
+            return False
+    elif verification.verifier == "bwrap_python_sympy_v1":
+        script = verification.evidence.details.get("script")
+        if not isinstance(script, str) or not script.strip():
+            return False
+        from shared.sandbox_verifier import run_python_script_verification
+        rechecked_py = run_python_script_verification(
+            script,
+            insight_id=insight_id,
+            statement_text=statement_text,
+        )
+        if rechecked_py.outcome != VerificationOutcome.CONFIRMED:
             return False
 
     _, embedded_spec, parse_err = _parse_embedded_spec(statement_text)

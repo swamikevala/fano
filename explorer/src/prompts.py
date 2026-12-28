@@ -9,16 +9,21 @@ from shared.models import Exchange, ExchangeRole, Project, Seed, Thread
 
 ROLE_DESCRIPTIONS: dict[ExchangeRole, str] = {
     ExchangeRole.EXPLORER: (
-        "Build on this conversation. Develop the idea further. "
-        "Follow your curiosity. Propose novel connections."
+        "Build on this conversation with bold mathematical creativity. Translate illuminating "
+        "existential/geometric landmarks into exact algebraic, group-theoretic, or Clifford/lattice "
+        "structures (explicit equations, rotors, invariants, or constructions) that can be tested "
+        "computationally — never settling for vague metaphor or mere number-counting coincidences."
     ),
     ExchangeRole.CRITIC: (
-        "Challenge the reasoning. Find weaknesses. Push for rigor. "
-        "Is this inevitable or forced?"
+        "Challenge the mathematical reasoning rigorously. Test candidate formulas on small explicit "
+        "examples, edge cases, signs, and symmetries; distinguish what is genuinely [Derived] from "
+        "what merely [Fits] weakly or is still [Not Met] by the model. Expose hidden coordinate or "
+        "clock assumptions and find sharp counterexamples."
     ),
     ExchangeRole.SYNTHESIZER: (
-        "Identify the core insight emerging. What's the atomic claim? "
-        "What needs more development?"
+        "Distill the surviving mathematical truth into self-contained, computationally testable "
+        "propositions with exact equations and clear regime conditions, and identify the sharpest "
+        "next mathematical rung needed to close any remaining [Not Met] gap."
     ),
 }
 

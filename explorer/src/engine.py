@@ -53,7 +53,14 @@ class ExplorerEngine(ModuleInterface):
         self._seed_mgr = SeedManager(store, event_bus, config)
         self._thread_mgr = ThreadManager(store, llm_client, event_bus, config)
         self._extractor = InsightExtractor(store, llm_client, event_bus, config)
-        self._review_panel = ReviewPanel(self._consensus, store, event_bus)
+        def _default_verifier(ins: Insight):
+            if str(config.get("llm.transport", "")) == "cli":
+                from shared.sandbox_verifier import verify_insight_computational
+                return verify_insight_computational(ins, llm_client=llm_client, allow_llm_codegen=True)
+            from shared.verification import verify_structured_insight
+            return verify_structured_insight(ins)
+
+        self._review_panel = ReviewPanel(self._consensus, store, event_bus, verifier=_default_verifier)
         self._refinement = IterativeRefinementLoop(
             store, llm_client, self._review_panel, config, self._seed_mgr.graph,
         )
@@ -137,19 +144,105 @@ class ExplorerEngine(ModuleInterface):
             self._thread_mgr.mark_extracted(thread.id, thread.last_completed_sequence)
 
         # 5. Review each insight (isolating per-insight transient LLM failures)
+        reviewed_pairs: list[tuple[ object, InsightStatus]] = []
         for insight in insights:
             try:
                 status = await self._review_panel.review(insight, project)
                 if status in (InsightStatus.DISPUTED, InsightStatus.INTERESTING):
                     await self._refinement.refine(insight, project, self._consensus)
+                    refreshed = await self._store.get_insight(insight.id)
+                    if refreshed is not None:
+                        status = refreshed.status
+                        insight = refreshed
+                reviewed_pairs.append((insight, status))
             except Exception as exc:
                 log.warning("explorer.insight_review.transient_error", insight_id=insight.id, error=str(exc))
+
+        # 5b. Autonomous Mathematical Ladder: in live CLI mode, spawn one sharper child seed when a discovery or counterexample warrants climbing the next rung
+        if str(self._config.get("llm.transport", "")) == "cli" and reviewed_pairs and project.seed_modification_enabled:
+            await self._maybe_spawn_ladder_seed(seed, reviewed_pairs, project)
 
         # 6. Record exploration and check retirement
         await self._seed_mgr.record_exploration(seed.id)
         should, reason = await self._thread_mgr.should_retire(thread)
         if should:
             await self._thread_mgr.retire_thread(thread, reason)
+
+    async def _maybe_spawn_ladder_seed(
+        self,
+        parent_seed,
+        reviewed_pairs: list,
+        project,
+    ) -> None:
+        """Climb the mathematical ladder by spawning at most one focused child seed per parent (depth <= 3)."""
+        import os
+        from shared.models import Confidence, Seed, SeedType, content_hash
+        if os.environ.get("FANO_OFFLINE_TEST") == "1":
+            return
+        try:
+            all_seeds = await self._store.list_seeds(project.id)
+            if any(s.parent_seed_id == parent_seed.id for s in all_seeds):
+                return
+            by_id = {s.id: s for s in all_seeds}
+            depth = 0
+            cur = parent_seed
+            while cur and cur.parent_seed_id and cur.parent_seed_id in by_id and depth < 6:
+                depth += 1
+                cur = by_id[cur.parent_seed_id]
+            if depth >= 3:
+                return
+
+            best_ins = None
+            best_status = None
+            for ins, st in reviewed_pairs:
+                if st == InsightStatus.ATTESTED:
+                    best_ins, best_status = ins, st
+                    break
+                avg_sc = (sum((ins.evaluation_scores or {}).values()) / max(1, len(ins.evaluation_scores or {})))
+                if st in (InsightStatus.INTERESTING, InsightStatus.DISPUTED) and avg_sc >= 8.0 and best_ins is None:
+                    best_ins, best_status = ins, st
+            if best_ins is None:
+                return
+
+            prompt = (
+                f"PROJECT GOAL:\n{project.goal[:900]}\n\n"
+                f"PARENT SEED:\n{parent_seed.text}\n\n"
+                f"NEWLY REVIEWED RESULT ({best_status.value.upper()}):\n{best_ins.text[:700]}\n\n"
+                "Formulate ONE sharp, concrete follow-up mathematical question (<= 55 words) that climbs "
+                "one rung further on the mathematical ladder — either extending this verified structure to "
+                "an still-unmet existential constraint, or repairing the exact boundary obstruction uncovered. "
+                "Reply with ONLY the single-paragraph seed question."
+            )
+            backends = self._llm.get_available_backends() if hasattr(self._llm, "get_available_backends") else ["gemini"]
+            resp = await self._llm.send(backends[0] if backends else "gemini", prompt, module="explorer")
+            child_txt = " ".join((resp.text or "").strip().strip('"').split())
+            if len(child_txt) < 25 or len(child_txt) > 600:
+                return
+            seen_h = {content_hash(s.text) for s in all_seeds}
+            if content_hash(child_txt) in seen_h:
+                return
+            now = datetime.now(timezone.utc)
+            child = Seed(
+                id=generate_id(),
+                project_id=project.id,
+                text=child_txt,
+                type=SeedType.QUESTION,
+                priority=min(10, max(8, parent_seed.priority)),
+                tags=list(dict.fromkeys([*(parent_seed.tags or []), "ladder_evolution"])),
+                confidence=Confidence.HIGH,
+                source="autonomous_ladder",
+                notes=f"Spawned from {best_status.value} insight {best_ins.id[:10]}",
+                status=SeedStatus.ACTIVE,
+                parent_seed_id=parent_seed.id,
+                modification_reason=f"Ladder progression from {best_ins.id[:10]}",
+                exploration_count=0,
+                created_at=now,
+                updated_at=now,
+            )
+            await self._store.create_seed(child)
+            log.info("explorer.ladder.seed_spawned", parent_id=parent_seed.id, child_id=child.id)
+        except Exception as exc:
+            log.warning("explorer.ladder.spawn_skipped", error=str(exc))
 
     # ── Event handlers ───────────────────────────────────────
 
