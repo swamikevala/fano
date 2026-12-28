@@ -81,7 +81,7 @@ llm:
     chatgpt: 60
     claude: 25
     deepseek: 10
-  default_timeout_seconds: 300
+  default_timeout_seconds: 420
   max_retries: 3
 
 consensus:

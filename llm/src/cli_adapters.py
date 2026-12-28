@@ -100,7 +100,8 @@ class _Adapter:
 
 _NO_TOOLS_PREFIX = (
     "IMPORTANT: Do not invoke any shell commands, file tools, or subagents; "
-    "respond directly in text from mathematical reasoning.\n\n"
+    "respond directly in text from mathematical reasoning. "
+    "Keep your response focused, dense with mathematical insight, and under 600 words.\n\n"
 )
 
 
@@ -153,7 +154,8 @@ class ClaudeCLIAdapter(_JSONAdapter):
     answer_key = "result"
 
     def command(self, prompt, workdir, output):
-        return ["-p", "--output-format", "json", "--tools", ""], prompt
+        body = (_NO_TOOLS_PREFIX + prompt) if len(prompt) > 80 else prompt
+        return ["-p", "--output-format", "json", "--tools", ""], body
 
 
 class CLIBackendPool:
