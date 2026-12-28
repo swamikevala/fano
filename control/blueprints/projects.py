@@ -15,7 +15,7 @@ from shared.models import (
     generate_id,
 )
 
-from .helpers import check_project_access, err, get_store, is_current_user_owner, ok, require_owner_access, serialize
+from .helpers import check_project_access, err, get_store, is_current_user_owner, ok, publish_event, require_owner_access, serialize
 
 bp = Blueprint("projects_v2", __name__, url_prefix="/api")
 
@@ -107,8 +107,6 @@ def get_project(project_id: str):
 
 @bp.route("/projects/<project_id>", methods=["PUT"])
 def update_project(project_id: str):
-    if session.get("user_role") == "collaborator":
-        return require_owner_access()
     denied = check_project_access(project_id)
     if denied:
         return denied
@@ -116,13 +114,30 @@ def update_project(project_id: str):
     existing = run_async(store.get_project(project_id))
 
     body = request.get_json(silent=True) or {}
-    allowed = {"name", "goal", "context", "exploration_guidance",
-               "document_guidance", "status", "seed_modification_enabled",
-               "seed_modification_require_approval"}
+    is_collab = session.get("user_role") == "collaborator"
+    if is_collab and "status" in body:
+        return err("Collaborators cannot pause or archive project scheduling status", "FORBIDDEN", 403)
+    allowed = (
+        {"goal", "context", "exploration_guidance", "document_guidance"}
+        if is_collab
+        else {
+            "name", "goal", "context", "exploration_guidance",
+            "document_guidance", "status", "seed_modification_enabled",
+            "seed_modification_require_approval",
+        }
+    )
     fields = {k: v for k, v in body.items() if k in allowed}
     if not fields:
         return err("No updatable fields provided", "VALIDATION_ERROR")
 
     run_async(store.update_project(project_id, **fields))
+    if "goal" in fields:
+        uname = g.user.username if hasattr(g, "user") and g.user else "unknown"
+        publish_event("user.project.goal_updated", {
+            "project_id": project_id,
+            "updated_by": uname,
+            "previous_goal": existing.goal if existing else "",
+            "new_goal": fields["goal"],
+        })
     updated = run_async(store.get_project(project_id))
     return ok(serialize(updated))

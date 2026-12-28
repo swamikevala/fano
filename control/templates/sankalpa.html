@@ -46,15 +46,11 @@
       <h1>Set the Sankalpa — North-Star Objective</h1>
       <p class="subtitle">Define the foundational question guiding autonomous exploration, verification, contemplative resonance, and Companion-Guide writing.</p>
       {% if project %}
-      <textarea id="goalText" rows="5" {% if not is_owner %}readonly{% endif %}>{{ project.goal }}</textarea>
-      {% if is_owner %}
+      <textarea id="goalText" rows="5">{{ project.goal }}</textarea>
       <div style="margin-top:12px; display:flex; gap:12px; align-items:center;">
         <button onclick="saveGoal('{{ project.id }}')">Save North-Star Sankalpa</button>
         <span id="goalStatus" class="subtitle"></span>
       </div>
-      {% else %}
-      <p class="subtitle" style="margin-top:8px;">Collaborator mode: North-Star Sankalpa is owner-locked; feel free to plant seeds, add annotations, and steer discoveries below.</p>
-      {% endif %}
       {% else %}
       <p>No active project yet — run <code>fano bootstrap</code>.</p>
       {% endif %}
