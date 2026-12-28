@@ -29,6 +29,7 @@ from shared.models import (
     Project,
     ProjectStatus,
     ResearchDomain,
+    ResonanceCardRecord,
     Section,
     SectionStatus,
     Seed,
@@ -36,6 +37,7 @@ from shared.models import (
     SeedStatus,
     SeedType,
     Source,
+    SourceChunk,
     Thread,
     ThreadStatus,
     User,
@@ -194,6 +196,18 @@ def hydrate_source(row: dict) -> Source:
         evaluated_at=_from_iso(row["evaluated_at"]),
         created_at=_from_iso(row["created_at"]),
     )
+
+
+def hydrate_source_chunk(row: dict) -> SourceChunk:
+    return SourceChunk(**{**row, "created_at": _from_iso(row["created_at"])})
+
+
+def hydrate_resonance_card(row: dict) -> ResonanceCardRecord:
+    return ResonanceCardRecord(**{
+        **row,
+        "created_at": _from_iso(row["created_at"]),
+        "mathematical_candidates": _json_load(row["mathematical_candidates"]),
+    })
 
 
 def hydrate_finding(row: dict) -> Finding:

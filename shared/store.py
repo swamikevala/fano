@@ -58,6 +58,7 @@ from shared.store_hydrate import (
     hydrate_user,
 )
 from shared.store_schema import DT_COLS, JSON_COLS, SCHEMA, TABLES_WITH_UPDATED_AT
+from shared.store_v3 import SourceStoreMixin
 
 
 # ── Serialization helpers ────────────────────────────────────
@@ -107,7 +108,7 @@ async def _settle(operation: Awaitable[_T]) -> _T:
             raise cancelled
 
 
-class StateStore(StateStoreInterface):
+class StateStore(SourceStoreMixin, StateStoreInterface):
     def __init__(self, db_path: str | Path):
         self._db_path = str(db_path)
         self._db: aiosqlite.Connection | None = None
@@ -733,7 +734,7 @@ class StateStore(StateStoreInterface):
 
     # ── Metrics ──────────────────────────────────────────────
 
-    async def record_metric(self, project_id: str, name: str,
+    async def record_metric(self, project_id: str | None, name: str,
                             value: float, labels: dict | None = None) -> None:
         data = {
             "project_id": project_id,

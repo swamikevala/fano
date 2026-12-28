@@ -9,6 +9,7 @@ JSON_COLS: dict[str, set[str]] = {
     "sections": {"establishes", "requires"},
     "events": {"payload"},
     "metrics": {"labels"},
+    "resonance_cards": {"mathematical_candidates"},
 }
 
 # ── datetime columns per table ───────────────────────────────
@@ -26,6 +27,8 @@ DT_COLS: dict[str, set[str]] = {
     "sections": {"created_at", "updated_at", "last_reviewed_at"},
     "annotations": {"created_at", "resolved_at", "last_attempted_at"},
     "sources": {"created_at", "evaluated_at"},
+    "source_chunks": {"created_at"},
+    "resonance_cards": {"created_at"},
     "findings": {"created_at"},
     "events": {"created_at", "timestamp"},
     "metrics": {"recorded_at"},
@@ -212,6 +215,59 @@ CREATE TABLE IF NOT EXISTS sources (
     evaluated_at TEXT,
     created_at TEXT NOT NULL
 );
+
+-- Composite parent keys also protect ownership when a parent is updated.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_owner ON sources(id, project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_insights_owner ON insights(id, project_id);
+
+CREATE TABLE IF NOT EXISTS source_chunks (
+    id TEXT PRIMARY KEY NOT NULL,
+    source_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL CHECK(chunk_index >= 0),
+    locator TEXT NOT NULL,
+    text TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(project_id, source_id, chunk_index),
+    FOREIGN KEY(source_id, project_id) REFERENCES sources(id, project_id)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS source_chunks_fts USING fts5(
+    chunk_id UNINDEXED, project_id UNINDEXED, locator, text,
+    tokenize="unicode61 categories 'L* N* Co M*'"
+);
+
+CREATE TRIGGER IF NOT EXISTS source_chunks_insert AFTER INSERT ON source_chunks BEGIN
+    INSERT INTO source_chunks_fts(rowid, chunk_id, project_id, locator, text)
+    VALUES (new.rowid, new.id, new.project_id, new.locator, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS source_chunks_delete AFTER DELETE ON source_chunks BEGIN
+    DELETE FROM source_chunks_fts WHERE rowid = old.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS source_chunks_update AFTER UPDATE ON source_chunks BEGIN
+    DELETE FROM source_chunks_fts WHERE rowid = old.rowid;
+    INSERT INTO source_chunks_fts(rowid, chunk_id, project_id, locator, text)
+    VALUES (new.rowid, new.id, new.project_id, new.locator, new.text);
+END;
+
+CREATE TABLE IF NOT EXISTS resonance_cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    source_citation TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    relational_skeleton TEXT NOT NULL,
+    mathematical_candidates TEXT NOT NULL,
+    discriminating_prediction TEXT NOT NULL,
+    kill_condition TEXT NOT NULL,
+    status TEXT NOT NULL,
+    blind_verdict TEXT,
+    target_insight_id TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(target_insight_id, project_id) REFERENCES insights(id, project_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cards_project ON resonance_cards(project_id, status);
 
 CREATE TABLE IF NOT EXISTS findings (
     id TEXT PRIMARY KEY,
