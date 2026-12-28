@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, request
 
 from control.async_utils import run_async
+from shared.errors import StoreError
 from shared.models import (
     Annotation,
     AnnotationStatus,
@@ -62,27 +63,48 @@ def get_annotation(annotation_id: str):
 
 @bp.route("/annotations", methods=["POST"])
 def create_annotation():
-    body = request.get_json(silent=True) or {}
+    raw_body = request.get_json(silent=True)
+    if raw_body is None:
+        body = {}
+    elif not isinstance(raw_body, dict):
+        return err("Request body must be a JSON object", "VALIDATION_ERROR")
+    else:
+        body = raw_body
+
     project_id = body.get("project_id")
-    content = body.get("content", "")
-    if not project_id:
+    if not isinstance(project_id, str) or not project_id.strip():
         return err("project_id is required", "VALIDATION_ERROR")
     denied = check_project_access(project_id)
     if denied:
         return denied
 
+    content = body.get("content", "")
+    if not isinstance(content, str):
+        return err("content must be a string", "VALIDATION_ERROR")
+
     type_str = body.get("type", "comment")
+    if not isinstance(type_str, str):
+        return err(f"Invalid annotation type: {type_str}", "VALIDATION_ERROR")
     try:
         ann_type = AnnotationType(type_str)
     except ValueError:
         return err(f"Invalid annotation type: {type_str}", "VALIDATION_ERROR")
+
+    store = get_store()
+    section_id = body.get("section_id")
+    if section_id is not None:
+        if not isinstance(section_id, str) or not section_id.strip():
+            return err("section_id must be a non-empty string or null", "VALIDATION_ERROR")
+        section = run_async(store.get_section(section_id))
+        if section is None or section.project_id != project_id or not section.id.strip():
+            return err("Section does not belong to project", "VALIDATION_ERROR")
 
     now = datetime.now(timezone.utc)
     annotation = Annotation(
         id=generate_id(),
         project_id=project_id,
         type=ann_type,
-        section_id=body.get("section_id"),
+        section_id=section_id,
         content=content,
         status=AnnotationStatus.OPEN,
         attempt_count=0,
@@ -90,8 +112,10 @@ def create_annotation():
         created_at=now,
         resolved_at=None,
     )
-    store = get_store()
-    run_async(store.create_annotation(annotation))
+    try:
+        run_async(store.create_annotation(annotation))
+    except StoreError:
+        return err("Section does not belong to project", "VALIDATION_ERROR")
 
     publish_event("user.annotation.created", {
         "annotation_id": annotation.id,

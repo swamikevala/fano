@@ -80,6 +80,10 @@ def _enum_val(v: Any) -> Any:
     return v.value if hasattr(v, "value") else v
 
 
+def _is_nonblank_str(v: object) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
 # ── StateStore ───────────────────────────────────────────────
 
 _T = TypeVar("_T")
@@ -151,6 +155,9 @@ class StateStore(StateStoreInterface):
             await self._db.execute("PRAGMA journal_mode=WAL")
             await self._db.execute("PRAGMA foreign_keys=ON")
             await self._db.execute("PRAGMA busy_timeout=5000")
+        await self._db.create_function(
+            "py_nonblank", 1, lambda v: 1 if _is_nonblank_str(v) else 0, deterministic=True,
+        )
         await self._db.executescript(SCHEMA)
         await self._db.commit()
 
@@ -468,7 +475,41 @@ class StateStore(StateStoreInterface):
         return hydrate_section(row) if row else None
 
     async def update_section(self, section_id: str, **fields: object) -> None:
-        await self._update("sections", "id", section_id, fields)
+        if not fields:
+            return
+        if "id" in fields and not _is_nonblank_str(fields["id"]):
+            raise StoreError("Section id must be a nonblank string")
+        if "project_id" in fields and not _is_nonblank_str(fields["project_id"]):
+            raise StoreError("Section project_id must be a nonblank string")
+        if "project_id" not in fields:
+            await self._update("sections", "id", section_id, fields)
+            return
+
+        json_cols = JSON_COLS.get("sections", set())
+        dt_cols = DT_COLS.get("sections", set())
+        sets, vals = [], []
+        for k, v in fields.items():
+            sets.append(f"{k}=?")
+            if k in json_cols:
+                vals.append(_json_dump(v))
+            elif k in dt_cols:
+                vals.append(_to_iso(v))
+            else:
+                vals.append(_enum_val(v))
+        if "updated_at" not in fields:
+            sets.append("updated_at=?")
+            vals.append(datetime.now(timezone.utc).isoformat())
+        vals.extend([section_id, _enum_val(fields["project_id"])])
+        sql = (
+            f"UPDATE sections SET {','.join(sets)} "
+            "WHERE id=? AND py_nonblank(sections.id)=1 AND NOT EXISTS ("
+            "SELECT 1 FROM annotations "
+            "WHERE annotations.section_id=sections.id AND annotations.project_id!=?"
+            ")"
+        )
+        await self._execute_write(
+            sql, vals, missing=f"sections {section_id} not found or referenced by cross-project annotations",
+        )
 
     async def list_sections(self, project_id: str) -> list[Section]:
         rows = await self._get_rows("sections", "project_id=?", (project_id,), order="order_index ASC")
@@ -521,14 +562,104 @@ class StateStore(StateStoreInterface):
     # ── Annotations ──────────────────────────────────────────
 
     async def create_annotation(self, annotation: Annotation) -> None:
-        await self._insert("annotations", asdict(annotation))
+        if not _is_nonblank_str(annotation.id):
+            raise StoreError("Annotation id must be a nonblank string")
+        if not _is_nonblank_str(annotation.project_id):
+            raise StoreError("Annotation project_id must be a nonblank string")
+        if annotation.section_id is not None and not _is_nonblank_str(annotation.section_id):
+            raise StoreError("Annotation section_id must be None or a nonblank string")
+
+        data = asdict(annotation)
+        json_cols = JSON_COLS.get("annotations", set())
+        dt_cols = DT_COLS.get("annotations", set())
+        cols, vals = [], []
+        for k, v in data.items():
+            cols.append(k)
+            if k in json_cols:
+                vals.append(_json_dump(v))
+            elif k in dt_cols:
+                vals.append(_to_iso(v))
+            else:
+                vals.append(_enum_val(v))
+        placeholders = ",".join("?" for _ in cols)
+        sql = (
+            f"INSERT INTO annotations ({','.join(cols)}) "
+            f"SELECT {placeholders} "
+            "WHERE py_nonblank(?)=1 AND py_nonblank(?)=1 AND ("
+            "? IS NULL OR (py_nonblank(?)=1 AND EXISTS ("
+            "SELECT 1 FROM sections "
+            "WHERE sections.id=? AND sections.project_id=? AND py_nonblank(sections.id)=1"
+            ")))"
+        )
+        params = vals + [
+            annotation.id,
+            annotation.project_id,
+            annotation.section_id,
+            annotation.section_id,
+            annotation.section_id,
+            annotation.project_id,
+        ]
+        await self._execute_write(
+            sql, params, missing="Annotation target section missing or belongs to another project",
+        )
 
     async def get_annotation(self, annotation_id: str) -> Annotation | None:
         row = await self._get_row("annotations", "id=?", (annotation_id,))
         return hydrate_annotation(row) if row else None
 
     async def update_annotation(self, annotation_id: str, **fields: object) -> None:
-        await self._update("annotations", "id", annotation_id, fields)
+        if not fields:
+            return
+        if "id" in fields and not _is_nonblank_str(fields["id"]):
+            raise StoreError("Annotation id must be a nonblank string")
+        if "project_id" in fields and not _is_nonblank_str(fields["project_id"]):
+            raise StoreError("Annotation project_id must be a nonblank string")
+        if "section_id" in fields and fields["section_id"] is not None and not _is_nonblank_str(fields["section_id"]):
+            raise StoreError("Annotation section_id must be None or a nonblank string")
+
+        if not ({"id", "project_id", "section_id"} & fields.keys()):
+            await self._update("annotations", "id", annotation_id, fields)
+            return
+
+        json_cols = JSON_COLS.get("annotations", set())
+        dt_cols = DT_COLS.get("annotations", set())
+        sets, vals = [], []
+        for k, v in fields.items():
+            sets.append(f"{k}=?")
+            if k in json_cols:
+                vals.append(_json_dump(v))
+            elif k in dt_cols:
+                vals.append(_to_iso(v))
+            else:
+                vals.append(_enum_val(v))
+        vals.append(annotation_id)
+
+        eff_id = "?" if "id" in fields else "annotations.id"
+        eff_proj = "?" if "project_id" in fields else "annotations.project_id"
+        eff_sec = "?" if "section_id" in fields else "annotations.section_id"
+
+        def _bind_if(col: str) -> None:
+            if col in fields:
+                vals.append(_enum_val(fields[col]))
+
+        _bind_if("id")
+        _bind_if("project_id")
+        _bind_if("section_id")
+        _bind_if("section_id")
+        _bind_if("section_id")
+        _bind_if("project_id")
+
+        sql = (
+            f"UPDATE annotations SET {','.join(sets)} "
+            f"WHERE id=? AND py_nonblank({eff_id})=1 AND py_nonblank({eff_proj})=1 AND ("
+            f"{eff_sec} IS NULL OR (py_nonblank({eff_sec})=1 AND EXISTS ("
+            f"SELECT 1 FROM sections "
+            f"WHERE sections.id={eff_sec} AND sections.project_id={eff_proj} AND py_nonblank(sections.id)=1"
+            ")))"
+        )
+        await self._execute_write(
+            sql, vals, missing=f"annotations {annotation_id} not found or invalid section ownership",
+        )
 
     async def list_annotations(self, project_id: str, status: AnnotationStatus | None = None) -> list[Annotation]:
         if status:

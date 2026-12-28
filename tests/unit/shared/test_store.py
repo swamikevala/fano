@@ -1104,3 +1104,174 @@ async def test_compat_foreign_loop(disk_store):
         await db.set_setting("local", "yes")
     await _reopen(db)
     assert await db.list_settings() == {"sequential": "yes", "local": "yes"}
+
+
+async def test_store_rejects_foreign_section_annotation(disk_store):
+    db = disk_store
+    for pid in ("alpha", "beta"):
+        await db.create_project(_project(pid))
+        await db.create_section(_section(pid, sid=f"sec-{pid}"))
+
+    # (a) Bidirectional foreign & missing section checks on create and update
+    for local, foreign in (("alpha", "beta"), ("beta", "alpha")):
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation(local, aid=f"bad-create-{local}", section_id=f"sec-{foreign}"))
+        assert await db.get_annotation(f"bad-create-{local}") is None
+
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation(local, aid=f"bad-missing-{local}", section_id="no-such-sec"))
+        assert await db.get_annotation(f"bad-missing-{local}") is None
+
+        ok_local = _annotation(local, aid=f"ok-local-{local}", section_id=f"sec-{local}")
+        ok_none = _annotation(local, aid=f"ok-none-{local}", section_id=None)
+        await db.create_annotation(ok_local)
+        await db.create_annotation(ok_none)
+
+        with pytest.raises(StoreError):
+            await db.update_annotation(ok_local.id, section_id=f"sec-{foreign}")
+        with pytest.raises(StoreError):
+            await db.update_annotation(ok_local.id, section_id="no-such-sec")
+        with pytest.raises(StoreError):
+            await db.update_annotation(ok_local.id, project_id=foreign)
+        with pytest.raises(StoreError):
+            await db.update_annotation(ok_local.id, project_id=foreign, section_id=f"sec-{local}")
+
+        reread = await db.get_annotation(ok_local.id)
+        assert reread is not None
+        assert (reread.project_id, reread.section_id) == (local, f"sec-{local}")
+
+        # Valid simultaneous rebind + valid inherited-project rebind + valid null reset
+        await db.update_annotation(ok_local.id, project_id=foreign, section_id=f"sec-{foreign}")
+        assert (await db.get_annotation(ok_local.id)).project_id == foreign
+        await db.update_annotation(ok_local.id, project_id=local, section_id=f"sec-{local}")
+
+        await db.update_annotation(ok_none.id, section_id=f"sec-{local}")
+        assert (await db.get_annotation(ok_none.id)).section_id == f"sec-{local}"
+        await db.update_annotation(ok_none.id, section_id=None)
+        assert (await db.get_annotation(ok_none.id)).section_id is None
+
+    # (b) Required id and project_id reject None, whitespace and non-strings on create and update
+    before_anns = (await db.list_annotations("alpha"), await db.list_annotations("beta"))
+    before_secs = (await db.list_sections("alpha"), await db.list_sections("beta"))
+    for bad_req in (None, "", "   ", "\t\n", "\u00a0", False, 0, [], {}):
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation("alpha", id=bad_req, section_id="sec-alpha"))
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation("alpha", id=bad_req, section_id=None))
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation(bad_req, aid="bad-proj-sec", section_id="sec-alpha"))
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation(bad_req, aid="bad-proj-none", section_id=None))
+        with pytest.raises(StoreError):
+            await db.update_annotation("ok-local-alpha", id=bad_req)
+        with pytest.raises(StoreError):
+            await db.update_annotation("ok-local-alpha", project_id=bad_req)
+        with pytest.raises(StoreError):
+            await db.update_section("sec-alpha", id=bad_req)
+        with pytest.raises(StoreError):
+            await db.update_section("sec-alpha", project_id=bad_req)
+    assert (await db.list_annotations("alpha"), await db.list_annotations("beta")) == before_anns
+    assert (await db.list_sections("alpha"), await db.list_sections("beta")) == before_secs
+
+    # (c) Whitespace/non-string section_ids, same-project whitespace-ID sections, and inherited invalid IDs
+    await db.create_section(_section("alpha", sid="\t"))
+    await db.create_section(_section("beta", sid="\u00a0"))
+    for bad_sec in ("", "   ", "\t", "\n", "\u00a0", False, 0, ["sec-alpha"], {"id": "sec-alpha"}):
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation("alpha", aid="bad-sec-create", section_id=bad_sec))
+        assert await db.get_annotation("bad-sec-create") is None
+        with pytest.raises(StoreError):
+            await db.update_annotation("ok-none-alpha", section_id=bad_sec)
+        assert (await db.get_annotation("ok-none-alpha")).section_id is None
+
+    now_iso = _now().isoformat()
+    # Legacy rows with inherited whitespace section_id on project-only update_annotation
+    for idx, ws_sid in enumerate(("\t", "\u00a0")):
+        target_proj = "alpha" if idx == 0 else "beta"
+        src_proj = "beta" if idx == 0 else "alpha"
+        leg_id = f"legacy-ws-sec-{idx}"
+        await db._db.execute(
+            "INSERT INTO annotations (id, project_id, type, section_id, content, status, attempt_count, created_at) "
+            "VALUES (?, ?, 'comment', ?, 'legacy', 'open', 0, ?)",
+            (leg_id, src_proj, ws_sid, now_iso),
+        )
+        await db._db.commit()
+        with pytest.raises(StoreError):
+            await db.update_annotation(leg_id, project_id=target_proj)
+        assert (await db.get_annotation(leg_id)).project_id == src_proj
+
+    # Valid inherited-section control on project-only update_annotation
+    await db._db.execute(
+        "INSERT INTO annotations (id, project_id, type, section_id, content, status, attempt_count, created_at) "
+        "VALUES ('legacy-valid-sec', 'alpha', 'comment', 'sec-beta', 'legacy', 'open', 0, ?)",
+        (now_iso,),
+    )
+    await db._db.commit()
+    await db.update_annotation("legacy-valid-sec", project_id="beta")
+    assert (await db.get_annotation("legacy-valid-sec")).project_id == "beta"
+
+    # Legacy rows with inherited whitespace project_id on section-only update_annotation
+    for idx, ws_pid in enumerate(("\t", "\u00a0")):
+        sec_for_ws = f"sec-ws-proj-{idx}"
+        ann_for_ws = f"ann-ws-proj-{idx}"
+        await db._db.execute(
+            "INSERT INTO projects (id, name, goal, context, evaluation_criteria, exploration_guidance, "
+            "document_guidance, research_domains, status, created_at, updated_at) "
+            "VALUES (?, 'WS', 'g', 'c', '[]', 'e', 'd', '[]', 'active', ?, ?)",
+            (ws_pid, now_iso, now_iso),
+        )
+        await db._db.execute(
+            "INSERT INTO sections (id, project_id, title, content, status, order_index, establishes, requires, "
+            "review_count, created_at, updated_at) VALUES (?, ?, 'T', 'C', 'provisional', 0, '[]', '[]', 0, ?, ?)",
+            (sec_for_ws, ws_pid, now_iso, now_iso),
+        )
+        await db._db.execute(
+            "INSERT INTO annotations (id, project_id, type, section_id, content, status, attempt_count, created_at) "
+            "VALUES (?, ?, 'comment', NULL, 'legacy', 'open', 0, ?)",
+            (ann_for_ws, ws_pid, now_iso),
+        )
+        await db._db.commit()
+        with pytest.raises(StoreError):
+            await db.update_annotation(ann_for_ws, section_id=sec_for_ws)
+        assert (await db.get_annotation(ann_for_ws)).section_id is None
+
+    # (d) update_section cross-project move blocked when referenced, allowed when unreferenced
+    with pytest.raises(StoreError):
+        await db.update_section("sec-alpha", project_id="beta")
+    assert (await db.get_section("sec-alpha")).project_id == "alpha"
+
+    await db.update_section("sec-alpha", project_id="alpha", title="Still Alpha")
+    assert (await db.get_section("sec-alpha")).title == "Still Alpha"
+
+    await db.create_section(_section("alpha", sid="sec-unreferenced"))
+    await db.update_section("sec-unreferenced", project_id="beta")
+    assert (await db.get_section("sec-unreferenced")).project_id == "beta"
+
+    # (e) Settlement & concurrent writer survival on top of FANO-003
+    with pytest.raises(StoreError):
+        await db.create_annotation(_annotation("alpha", aid="standalone-rej", section_id="sec-beta"))
+    assert not db._db.in_transaction
+    async with db.transaction():
+        await db.set_setting("tx_after_reject", "ok")
+        await db.set_setting("owner_kept", "yes")
+        with pytest.raises(StoreError):
+            await db.create_annotation(_annotation("alpha", aid="in-tx-rej", section_id="sec-beta"))
+
+    async with _paused(db, "execute") as (entered, release):
+        async with _running(
+            db.create_annotation(_annotation("alpha", aid="paused-rej", section_id="sec-beta"))
+        ) as bad_task:
+            await entered.wait()
+            async with _running(db.set_setting("contender_survived", "yes")) as contender:
+                assert not contender.done()
+                release.set()
+                with pytest.raises(StoreError):
+                    await bad_task
+                await contender
+
+    await _reopen(db)
+    assert await db.get_setting("tx_after_reject") == "ok"
+    assert await db.get_setting("owner_kept") == "yes"
+    assert await db.get_setting("contender_survived") == "yes"
+    assert await db.get_annotation("in-tx-rej") is None
+    assert await db.get_annotation("paused-rej") is None

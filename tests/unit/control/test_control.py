@@ -606,6 +606,96 @@ class TestAnnotations:
         assert body["ok"] is True
         assert body["data"]["id"] == "ann-get"
 
+    def test_api_rejects_foreign_section_annotation(self, client, store, bus, loop):
+        loop.run_until_complete(store.create_project(_make_project("proj-1")))
+        loop.run_until_complete(store.create_project(_make_project("proj-2")))
+        loop.run_until_complete(store.create_section(_make_section("proj-1", sid="sec-1")))
+        loop.run_until_complete(store.create_section(_make_section("proj-2", sid="sec-2")))
+        loop.run_until_complete(store.create_section(_make_section("proj-1", sid="sec-movable")))
+
+        captured: list[Event] = []
+
+        async def handler(event: Event) -> None:
+            captured.append(event)
+
+        bus.subscribe("user.annotation.**", handler)
+
+        # (a) Foreign, nonexistent, whitespace, non-string section_ids and non-dict JSON bodies
+        invalid_payloads = [
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": "sec-2"},
+            {"project_id": "proj-2", "type": "comment", "content": "x", "section_id": "sec-1"},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": "no-such-sec"},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": ""},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": "   "},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": "\t\n"},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": "\u00a0"},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": False},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": 0},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": []},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": {}},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": ["sec-1"]},
+            {"project_id": "proj-1", "type": "comment", "content": "x", "section_id": {"id": "sec-1"}},
+            ["not", "a", "dict"],
+            "raw-string-body",
+        ]
+        for bad in invalid_payloads:
+            resp = client.post("/api/annotations", json=bad)
+            assert resp.status_code == 400, f"Expected 400 for {bad!r}, got {resp.status_code}"
+            data = resp.get_json()
+            assert data["ok"] is False
+            assert data["code"] == "VALIDATION_ERROR"
+
+        assert loop.run_until_complete(store.list_annotations("proj-1")) == []
+        assert loop.run_until_complete(store.list_annotations("proj-2")) == []
+        assert captured == []
+
+        # (b) Post-prevalidation StoreError translation when section moves before real create_annotation
+        orig_create = store.create_annotation
+        attempts = {"count": 0}
+
+        async def move_then_create(annotation):
+            attempts["count"] += 1
+            await store.update_section("sec-movable", project_id="proj-2")
+            return await orig_create(annotation)
+
+        store.create_annotation = move_then_create
+        try:
+            resp_race = client.post("/api/annotations", json={
+                "project_id": "proj-1",
+                "type": "comment",
+                "content": "race case",
+                "section_id": "sec-movable",
+            })
+        finally:
+            store.create_annotation = orig_create
+
+        assert attempts["count"] == 1
+        assert resp_race.status_code == 400
+        race_body = resp_race.get_json()
+        assert race_body["ok"] is False
+        assert race_body["code"] == "VALIDATION_ERROR"
+        assert loop.run_until_complete(store.list_annotations("proj-1")) == []
+        assert loop.run_until_complete(store.list_annotations("proj-2")) == []
+        assert captured == []
+
+        # (c) Positive local section and null section controls
+        resp_local = client.post("/api/annotations", json={
+            "project_id": "proj-1",
+            "type": "comment",
+            "content": "valid local",
+            "section_id": "sec-1",
+        })
+        assert resp_local.status_code == 201
+        resp_null = client.post("/api/annotations", json={
+            "project_id": "proj-1",
+            "type": "comment",
+            "content": "valid project-wide",
+            "section_id": None,
+        })
+        assert resp_null.status_code == 201
+        assert len(loop.run_until_complete(store.list_annotations("proj-1"))) == 2
+        assert len(captured) == 2
+
 
 # ── Research endpoints ───────────────────────────────────────
 
