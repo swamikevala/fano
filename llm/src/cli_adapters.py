@@ -47,7 +47,7 @@ async def run_process(argv, *, stdin, home, workdir, timeout):
     """Run an owned session, including cleanup if cancelled during spawn."""
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         *argv, cwd=workdir, start_new_session=True,
-        env={"HOME": str(home), "PATH": os.defpath, "LANG": "C.UTF-8"},
+        env={"HOME": str(home), "PATH": f"{Path(home) / '.local/bin'}:/usr/local/bin:{os.defpath}", "LANG": "C.UTF-8"},
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     ))
