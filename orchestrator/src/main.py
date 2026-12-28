@@ -185,13 +185,20 @@ class Orchestrator:
                 created_at=ins.created_at.isoformat(),
                 updated_at=ins.updated_at.isoformat(),
             ))
+            desired_ins_edges: list[GraphEdge] = []
             if lin_root and kg.get_node(project_id, lin_root) is not None:
-                await kg.upsert_edge(GraphEdge(
+                desired_ins_edges.append(GraphEdge(
                     project_id=project_id,
                     source_id=f"insight:{ins.id}",
                     target_id=lin_root,
                     kind=EdgeKind.HARD_DEPENDENCY if verified else EdgeKind.SPAWNED_FROM,
                 ))
+            await kg.sync_entity_edges(
+                project_id,
+                f"insight:{ins.id}",
+                (EdgeKind.HARD_DEPENDENCY, EdgeKind.SPAWNED_FROM),
+                desired_ins_edges,
+            )
 
         sections = await self._store.list_sections(project_id)
         for sec in sections:

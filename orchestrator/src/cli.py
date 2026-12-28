@@ -190,15 +190,6 @@ async def bootstrap_project(
     existing_proj = await store.get_project(proj.id)
     if existing_proj is None:
         await store.create_project(proj)
-    else:
-        await store.update_project(
-            proj.id,
-            name=proj.name,
-            goal=proj.goal,
-            context=proj.context,
-            exploration_guidance=proj.exploration_guidance,
-            document_guidance=proj.document_guidance,
-        )
 
     pct = await store.get_setting("quotas.weekly_allowance_pct")
     if pct is None:
@@ -433,7 +424,40 @@ def build_full_orchestrator(
     orch.register_module(ExplorerEngine(store, bus, llm, consensus, config))
     orch.register_module(ResearcherEngine(store, bus, llm, consensus, config))
     orch.register_module(DocumenterEngine(store, bus, llm, consensus, config))
-    return orch, bus
+    return orch, bus, llm
+
+
+def _atomic_sqlite_backup(src_db: Path, dst_db: Path) -> None:
+    """Create a WAL-consistent SQLite snapshot using sqlite3 online backup + atomic os.replace."""
+    dst_db.parent.mkdir(parents=True, exist_ok=True)
+    tmp_db = dst_db.with_suffix(".db.tmp")
+    if tmp_db.exists():
+        tmp_db.unlink()
+    src_con = sqlite3.connect(str(src_db))
+    dst_con = sqlite3.connect(str(tmp_db))
+    try:
+        src_con.backup(dst_con)
+    finally:
+        dst_con.close()
+        src_con.close()
+    os.replace(tmp_db, dst_db)
+
+
+def _is_stop_requested_sync(data_dir: Path, db_path: Path) -> bool:
+    if (data_dir / "stop_requested").exists():
+        return True
+    if db_path.exists():
+        try:
+            con = sqlite3.connect(str(db_path))
+            try:
+                row = con.execute("SELECT value FROM system_settings WHERE key='daemon.stop_requested'").fetchone()
+                return bool(row and str(row[0]).lower() == "true")
+            finally:
+                con.close()
+        except sqlite3.Error:
+            # Fail closed on transient DB lock/read error during watchdog probe
+            return True
+    return False
 
 
 async def run_reflection(
@@ -466,13 +490,25 @@ async def run_reflection(
 
     attested_cnt = sum(1 for i in insights if i.status in (InsightStatus.ATTESTED, InsightStatus.INCORPORATED))
     disputed_cnt = sum(1 for i in insights if i.status == InsightStatus.DISPUTED)
-    retired_seeds = sum(1 for s in seeds if s.status == SeedStatus.RETIRED)
+    retired_seed_objs = [s for s in seeds if s.status == SeedStatus.RETIRED]
+    retired_seeds = len(retired_seed_objs)
+
+    section_previews = "\n".join(
+        f"- [{s.title}] ({s.status.value}): {s.content.partition('---PROOF_ROOM---')[0].strip()[:320]}"
+        for s in sorted(sections, key=lambda x: x.order_index)[-3:]
+    ) or "(no sections drafted yet)"
+    cooled_previews = "\n".join(
+        f"- Seed '{s.text[:90]}': {s.notes or 'retired'}"
+        for s in retired_seed_objs[-3:]
+    ) or "(no cooled lineages yet)"
 
     prompt = (
         f"Fano v3 Autonomous Meta-Reflection Check for project '{project.name}'.\n"
         f"Sections written: {len(sections)} | Verified insights: {attested_cnt} | Disputed/Counterexamples: {disputed_cnt} | "
         f"Active seeds: {len(seeds) - retired_seeds} | Cooled/Retired seeds: {retired_seeds} | "
         f"Touchstone horizon score: {touchstone.get('overall_horizon_score', 0.0)}\n"
+        f"Recent Companion-Guide Sections:\n{section_previews}\n"
+        f"Recent Cooled/Retired Lineages:\n{cooled_previews}\n"
         f"Open persistent edge-case backlog items: {len([b for b in backlog_items if b.get('status') == 'open'])}\n"
         "Assess in 4 concise bullet points: (1) Companion-Guide clarity & mathematical depth, "
         "(2) Fruitfulness vs rabbit-hole balance, (3) Recommended parameter or prompt tuning, "
@@ -485,6 +521,7 @@ async def run_reflection(
             resp = await llm_client.send(backend, prompt, module="orchestrator")
             if resp.success and resp.text.strip():
                 panel_notes.append(f"### {backend}\n{resp.text.strip()}")
+    consensus_reached = len(panel_notes) >= min(2, int(config.get("consensus.min_valid_responses", 2)))
     if not panel_notes:
         panel_notes.append(
             "### Deterministic Telemetry Assessment\n"
@@ -504,15 +541,15 @@ async def run_reflection(
         db_file = Path(config.get("database.path", str(data_dir / "research.db")))
         if db_file.exists():
             bdir = data_dir / "backups"
-            bdir.mkdir(parents=True, exist_ok=True)
             bpath = bdir / f"research_{ts_slug}.db"
-            shutil.copy2(db_file, bpath)
+            _atomic_sqlite_backup(db_file, bpath)
             backup_file = str(bpath)
 
     report_md = "\n\n".join([
         f"# Fano v3 Autonomous Reflection — {now.isoformat()}",
         f"- **Project**: `{project.id}`",
         f"- **Sections**: {len(sections)} | **Verified Insights**: {attested_cnt} | **Obstructions/Disputes**: {disputed_cnt}",
+        f"- **Panel Consensus Reached**: `{consensus_reached}` ({len(panel_notes)} response(s))",
         f"- **Touchstone Horizon Score**: `{touchstone.get('overall_horizon_score', 0.0)}`",
         f"- **DB Backup Snapshot**: `{backup_file or 'not_requested'}`",
         *panel_notes,
@@ -525,6 +562,8 @@ async def run_reflection(
         "report_path": str(out_file),
         "sections": len(sections),
         "verified_insights": attested_cnt,
+        "panel_responses": len(panel_notes),
+        "consensus_reached": consensus_reached,
         "touchstone_score": touchstone.get("overall_horizon_score", 0.0),
         "open_backlog_count": len([b for b in backlog_items if b.get("status") == "open"]),
         "db_backup": backup_file,
@@ -556,19 +595,9 @@ def check_watchdog(
 ) -> dict[str, Any]:
     """Check out-of-band stop switch, daemon PID/heartbeat, log health, and UI liveness; restart if needed."""
     data_dir = _data_dir(config, root)
-    stop_flag = data_dir / "stop_requested"
     db_path = Path(config.get("database.path", str(data_dir / "research.db")))
-    db_stop = False
-    if db_path.exists():
-        try:
-            con = sqlite3.connect(str(db_path))
-            row = con.execute("SELECT value FROM system_settings WHERE key='daemon.stop_requested'").fetchone()
-            db_stop = bool(row and str(row[0]).lower() == "true")
-            con.close()
-        except sqlite3.Error:
-            pass
 
-    if stop_flag.exists() or db_stop:
+    if _is_stop_requested_sync(data_dir, db_path):
         return {
             "status": "paused_by_owner",
             "restarted_daemon": False,
@@ -584,16 +613,29 @@ def check_watchdog(
     daemon_pid = int(pid_path.read_text().strip()) if pid_path.exists() and pid_path.read_text().strip().isdigit() else 0
     pid_ok = _pid_alive(daemon_pid)
     hb_ok = False
+    hb_ts = 0.0
     hb_age: float | None = None
     if hb_path.exists():
         try:
             hb = json.loads(hb_path.read_text(encoding="utf-8"))
-            hb_age = max(0.0, now_val - float(hb.get("timestamp", 0.0)))
+            hb_ts = float(hb.get("timestamp", 0.0))
+            hb_age = max(0.0, now_val - hb_ts)
             hb_ok = hb_age <= max_age
         except (ValueError, OSError):
             hb_ok = False
 
-    daemon_healthy = pid_ok and hb_ok
+    log_fatal = False
+    daemon_log = root / "logs" / "daemon.log"
+    if daemon_log.exists():
+        try:
+            if daemon_log.stat().st_mtime >= hb_ts:
+                tail_txt = "\n".join(daemon_log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:])
+                if "CRITICAL" in tail_txt or "FATAL" in tail_txt:
+                    log_fatal = True
+        except OSError:
+            pass
+
+    daemon_healthy = pid_ok and hb_ok and not log_fatal
 
     host = str(config.get("control.host", "127.0.0.1"))
     port = int(config.get("control.port", 8080))
@@ -606,6 +648,15 @@ def check_watchdog(
                 ui_healthy = resp.status < 500
         except Exception:
             ui_healthy = False
+
+    # Re-check durable owner stop after UI check to eliminate TOCTOU race before any spawn
+    if _is_stop_requested_sync(data_dir, db_path):
+        return {
+            "status": "paused_by_owner",
+            "restarted_daemon": False,
+            "restarted_ui": False,
+            "stop_requested": True,
+        }
 
     def _default_spawn(cmd: list[str]) -> int:
         log_dir = root / "logs"
@@ -620,13 +671,12 @@ def check_watchdog(
     fano_cmd = [sys.executable, "-m", "orchestrator.src.cli", "--root", str(root), "--db", str(db_path)]
 
     if auto_restart and not daemon_healthy:
-        # Terminate wedged daemon PID if still alive with stale heartbeat
         if pid_ok and daemon_pid > 0 and spawner is None:
             try:
                 os.kill(daemon_pid, 15)
             except OSError:
                 pass
-        launch([*fano_cmd, "daemon", "start", "--foreground"])
+        launch([*fano_cmd, "daemon", "start", "--foreground", "--watchdog-respawn"])
         restarted_daemon = True
 
     if auto_restart and not ui_healthy:
@@ -639,6 +689,7 @@ def check_watchdog(
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "status": "healthy" if (daemon_healthy and ui_healthy) else ("restarted" if (restarted_daemon or restarted_ui) else "degraded"),
         "daemon_healthy": daemon_healthy,
+        "log_healthy": not log_fatal,
         "ui_healthy": ui_healthy,
         "heartbeat_age_seconds": hb_age,
         "restarted_daemon": restarted_daemon,
@@ -778,7 +829,8 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
             return 0
 
         if args.cmd == "reflect":
-            refl_llm = LLMClient(config=config, event_bus=EventBus(store=store)) if config.get("llm.transport") == "cli" else None
+            has_real_key = os.environ.get(config.get("llm.api_key_env", "OPENROUTER_API_KEY"), "") not in ("", "cli-subscription-mode")
+            refl_llm = LLMClient(config=config, event_bus=EventBus(store=store)) if (config.get("llm.transport") == "cli" or has_real_key) else None
             res = await run_reflection(store, config, root, llm_client=refl_llm, auto_deploy=bool(args.auto_deploy))
             print(json.dumps(res, indent=2))
             return 0
@@ -800,7 +852,7 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                 await bootstrap_project(store, config, proj_raw)
                 projects = await store.list_projects(status=ProjectStatus.ACTIVE)
             config._project = projects[0]
-            orch, _ = build_full_orchestrator(store, config)
+            orch, _, _ = build_full_orchestrator(store, config)
             hb_path = _data_dir(config, root) / "heartbeat.json"
             summary = await orch.run_cycle(heartbeat_path=hb_path)
             print(json.dumps(summary, indent=2))
@@ -840,11 +892,16 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                 return 0
 
             if args.daemon_action == "start":
-                if stop_file.exists():
-                    stop_file.unlink()
-                await store.set_setting("daemon.stop_requested", "false")
+                if getattr(args, "watchdog_respawn", False):
+                    if stop_file.exists() or (await store.get_setting("daemon.stop_requested")) == "true":
+                        print(json.dumps({"started": False, "reason": "paused_by_owner"}))
+                        return 0
 
                 if not args.foreground:
+                    if not getattr(args, "watchdog_respawn", False):
+                        if stop_file.exists():
+                            stop_file.unlink()
+                        await store.set_setting("daemon.stop_requested", "false")
                     log_dir = root / "logs"
                     log_dir.mkdir(parents=True, exist_ok=True)
                     out = open(log_dir / "daemon.log", "a", encoding="utf-8")
@@ -863,12 +920,21 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
 
                 pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
                 try:
+                    if getattr(args, "watchdog_respawn", False):
+                        if stop_file.exists() or (await store.get_setting("daemon.stop_requested")) == "true":
+                            print(json.dumps({"started": False, "reason": "paused_by_owner"}))
+                            return 0
+                    else:
+                        if stop_file.exists():
+                            stop_file.unlink()
+                        await store.set_setting("daemon.stop_requested", "false")
+
                     projects = await store.list_projects(status=ProjectStatus.ACTIVE)
                     if not projects:
                         await bootstrap_project(store, config, proj_raw)
                         projects = await store.list_projects(status=ProjectStatus.ACTIVE)
                     config._project = projects[0]
-                    orch, _ = build_full_orchestrator(store, config)
+                    orch, _, shared_llm = build_full_orchestrator(store, config)
                     ladder = TouchstoneLadder(store)
 
                     cycle_sleep = float(config.get("daemon.cycle_interval_seconds", 45))
@@ -903,8 +969,8 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                         if cycles % ts_every == 0:
                             await ladder.evaluate(projects[0].id)
                         if cycles % refl_every == 0:
-                            refl_llm = LLMClient(config=config, event_bus=EventBus(store=store)) if config.get("llm.transport") == "cli" else None
-                            await run_reflection(store, config, root, llm_client=refl_llm, auto_deploy=auto_dep)
+                            refl_client = shared_llm if config.get("llm.transport") == "cli" else None
+                            await run_reflection(store, config, root, llm_client=refl_client, auto_deploy=auto_dep)
                         if args.max_cycles and cycles >= args.max_cycles:
                             break
                         await asyncio.sleep(cycle_sleep)
@@ -961,6 +1027,7 @@ def build_parser() -> argparse.ArgumentParser:
     dsub = dp.add_subparsers(dest="daemon_action", required=True)
     dstart = dsub.add_parser("start")
     dstart.add_argument("--foreground", action="store_true")
+    dstart.add_argument("--watchdog-respawn", action="store_true")
     dstart.add_argument("--max-cycles", type=int, default=0)
     dsub.add_parser("stop")
     dsub.add_parser("status")

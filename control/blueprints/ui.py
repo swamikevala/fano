@@ -35,7 +35,14 @@ def _resolve_active_project(store):
         if project and project.owner_id is not None and owner_id and project.owner_id != owner_id:
             project = None
     if not project:
-        projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+        if owner_id:
+            projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE, owner_id=owner_id))
+            if projects:
+                return projects[0]
+        projects = [
+            p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+            if p.owner_id is None or (owner_id and p.owner_id == owner_id)
+        ]
         if projects:
             project = projects[0]
     return project
@@ -220,7 +227,10 @@ def document() -> str:
     if not project:
         projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE, owner_id=owner_id))
         if not projects:
-            projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+            projects = [
+                p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
+                if p.owner_id is None or (owner_id and p.owner_id == owner_id)
+            ]
         if projects:
             project = projects[0]
             project_id = project.id

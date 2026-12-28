@@ -157,3 +157,24 @@ def test_owner_vs_collaborator_allowance_and_scheduling_permissions(ui_env) -> N
         "action": "deepen",
     })
     assert r_collab_steer.status_code == 200
+    assert r_collab_steer.get_json()["data"]["applied_id"] == "seed-1"
+
+    # Misunderstood action creates a priority-10 corrected child seed and retires the old seed in SQLite
+    r_mis = client.post("/api/research/steer", json={
+        "project_id": "fano-mathematics",
+        "target_id": "seed-1",
+        "action": "misunderstood",
+        "note": "Clarified relational carry seed without external clock.",
+    })
+    assert r_mis.status_code == 200
+    child_id = r_mis.get_json()["data"]["applied_id"]
+    assert child_id is not None and child_id != "seed-1"
+
+    # Rest action retires the child seed directly in SQLite
+    r_rest = client.post("/api/research/steer", json={
+        "project_id": "fano-mathematics",
+        "target_id": child_id,
+        "action": "rest",
+    })
+    assert r_rest.status_code == 200
+    assert r_rest.get_json()["data"]["applied_id"] == child_id

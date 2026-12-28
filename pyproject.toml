@@ -10,9 +10,6 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 
-[project.scripts]
-fano = "orchestrator.src.cli:main"
-
 dependencies = [
     # HTTP client
     "aiohttp>=3.9.0",
@@ -39,6 +36,9 @@ dependencies = [
     "tiktoken>=0.7.0",
     "markdown>=3.5.0",
 ]
+
+[project.scripts]
+fano = "orchestrator.src.cli:main"
 
 [project.optional-dependencies]
 dev = [

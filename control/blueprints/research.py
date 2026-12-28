@@ -183,6 +183,10 @@ def touchstones():
 @bp.route("/steer", methods=["POST"])
 def steer_action():
     """Collaborator-safe steering: Deepen, Rest, or 'You Misunderstood Me' skeleton correction."""
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from shared.models import InsightStatus, SeedStatus, generate_id
+
     body = request.get_json(silent=True) or {}
     project_id = body.get("project_id")
     target_id = body.get("target_id")
@@ -190,10 +194,74 @@ def steer_action():
     note = str(body.get("note", "")).strip()
     if not project_id or not target_id or action not in ("deepen", "rest", "misunderstood"):
         return err("project_id, target_id, and action (deepen|rest|misunderstood) are required", "VALIDATION_ERROR")
+    if action == "misunderstood" and not note:
+        return err("note (corrected statement) is required for misunderstood action", "VALIDATION_ERROR")
     denied = check_project_access(project_id)
     if denied:
         return denied
 
+    store = get_store()
+
+    async def _persist_steer() -> str | None:
+        seed = await store.get_seed(target_id)
+        if seed and seed.project_id != project_id:
+            seed = None
+        insight = await store.get_insight(target_id) if seed is None else None
+        if insight and insight.project_id != project_id:
+            insight = None
+
+        if action == "rest":
+            if seed is not None:
+                await store.update_seed(seed.id, status=SeedStatus.RETIRED)
+                return seed.id
+            if insight is not None:
+                await store.update_insight(insight.id, status=InsightStatus.DISCARDED)
+                return insight.id
+        elif action == "deepen":
+            if seed is not None:
+                tags = list(dict.fromkeys([*seed.tags, "human_endorsed"]))
+                await store.update_seed(seed.id, priority=10, tags=tags, status=SeedStatus.ACTIVE)
+                return seed.id
+            if insight is not None:
+                if insight.source_thread_id:
+                    thr = await store.get_thread(insight.source_thread_id)
+                    if thr and thr.project_id == project_id:
+                        await store.update_thread(thr.id, priority=min(10, thr.priority + 2))
+                        parent_sd = await store.get_seed(thr.seed_id)
+                        if parent_sd and parent_sd.project_id == project_id:
+                            tags = list(dict.fromkeys([*parent_sd.tags, "human_endorsed"]))
+                            await store.update_seed(parent_sd.id, priority=10, tags=tags)
+                return insight.id
+        elif action == "misunderstood":
+            target_seed = seed
+            if target_seed is None and insight is not None and insight.source_thread_id:
+                thr = await store.get_thread(insight.source_thread_id)
+                if thr and thr.project_id == project_id:
+                    target_seed = await store.get_seed(thr.seed_id)
+            if target_seed is not None and target_seed.project_id == project_id:
+                now = datetime.now(timezone.utc)
+                child = replace(
+                    target_seed,
+                    id=generate_id(),
+                    text=note,
+                    priority=10,
+                    source="user.seed.misunderstood",
+                    status=SeedStatus.ACTIVE,
+                    tags=list(dict.fromkeys([*target_seed.tags, "human_reopened"])),
+                    parent_seed_id=target_seed.id,
+                    modification_reason="User correction",
+                    notes=None,
+                    exploration_count=0,
+                    created_at=now,
+                    updated_at=now,
+                )
+                async with store.transaction():
+                    await store.create_seed(child)
+                    await store.update_seed(target_seed.id, status=SeedStatus.RETIRED)
+                return child.id
+        return None
+
+    applied_id = run_async(_persist_steer())
     topic_map = {
         "deepen": "user.insight.endorsed",
         "rest": "user.seed.retired",
@@ -206,4 +274,4 @@ def steer_action():
         "corrected_text": note,
         "note": note,
     })
-    return ok({"steered": True, "action": action, "target_id": target_id})
+    return ok({"steered": True, "action": action, "target_id": target_id, "applied_id": applied_id})

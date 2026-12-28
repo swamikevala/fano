@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Blueprint, g, request
@@ -42,15 +45,33 @@ def status():
     config = get_config()
     pct_raw = run_async(store.get_setting("quotas.weekly_allowance_pct"))
     pct = int(float(pct_raw)) if pct_raw is not None else int(config.get("quotas.weekly_allowance_pct", 90))
-    stop_req = (run_async(store.get_setting("daemon.stop_requested")) == "true")
+    db_path_str = str(config.get("database.path", ""))
+    data_dir = Path(db_path_str).parent if db_path_str and db_path_str != ":memory:" else None
+    file_stop = bool(data_dir and (data_dir / "stop_requested").exists())
+    stop_req = file_stop or (run_async(store.get_setting("daemon.stop_requested")) == "true")
 
+    daemon_running = False
+    if data_dir and not stop_req:
+        pid_file = data_dir / "fano_daemon.pid"
+        hb_file = data_dir / "heartbeat.json"
+        if pid_file.exists() and pid_file.read_text().strip().isdigit():
+            try:
+                os.kill(int(pid_file.read_text().strip()), 0)
+                if hb_file.exists():
+                    hb = json.loads(hb_file.read_text(encoding="utf-8"))
+                    daemon_running = (time.time() - float(hb.get("timestamp", 0.0))) <= float(config.get("daemon.max_heartbeat_age_seconds", 900))
+            except (OSError, ValueError):
+                daemon_running = False
+
+    eng_msg = "Paused" if stop_req else ("Running" if daemon_running else "Idle (Daemon not started)")
     data = {
         "modules": {
             "control": {"healthy": True, "message": "Control panel running"},
-            "explorer": {"healthy": not stop_req, "message": "Paused" if stop_req else "Ready"},
-            "documenter": {"healthy": not stop_req, "message": "Paused" if stop_req else "Ready"},
-            "researcher": {"healthy": not stop_req, "message": "Paused" if stop_req else "Ready"},
+            "explorer": {"healthy": not stop_req, "message": eng_msg},
+            "documenter": {"healthy": not stop_req, "message": eng_msg},
+            "researcher": {"healthy": not stop_req, "message": eng_msg},
         },
+        "daemon_running": daemon_running,
         "weekly_allowance_pct": pct,
         "stop_requested": stop_req,
     }
@@ -100,8 +121,17 @@ def daemon_control():
         return err("action must be start, resume, pause, or stop", "VALIDATION_ERROR")
 
     store = get_store()
+    config = get_config()
     stop_val = "false" if action in ("start", "resume") else "true"
     run_async(store.set_setting("daemon.stop_requested", stop_val))
+    db_path_str = str(config.get("database.path", ""))
+    if db_path_str and db_path_str != ":memory:":
+        stop_file = Path(db_path_str).parent / "stop_requested"
+        if stop_val == "true":
+            stop_file.parent.mkdir(parents=True, exist_ok=True)
+            stop_file.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
+        elif stop_file.exists():
+            stop_file.unlink()
     if "weekly_allowance_pct" in body:
         pct = max(0, min(99, int(body["weekly_allowance_pct"])))
         run_async(store.set_setting("quotas.weekly_allowance_pct", str(pct)))

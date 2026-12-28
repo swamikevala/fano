@@ -59,6 +59,12 @@ def test_cli_bootstrap_goal_seed_allowance_touchstone_and_render(tmp_path: Path,
     g_out = json.loads(capsys.readouterr().out)
     assert "relational carry" in g_out["goal"]
 
+    # Re-running bootstrap (e.g. on UI launch) MUST NOT overwrite the owner's saved Sankalpa goal!
+    assert fano_main(["--root", str(root), "--db", str(db_path), "bootstrap"]) == 0
+    capsys.readouterr()
+    assert fano_main(["--root", str(root), "--db", str(db_path), "goal", "show"]) == 0
+    assert "relational carry" in json.loads(capsys.readouterr().out)["goal"]
+
     assert fano_main(["--root", str(root), "--db", str(db_path), "seed", "add", "Test triadic Witt carry.", "--type", "conjecture", "--priority", "10", "--tags", "triad,carry"]) == 0
     capsys.readouterr()
 
