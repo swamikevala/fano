@@ -3,7 +3,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 venv/
+.venv/
 .env
+.coverage
 
 # Browser sessions (contains login cookies - sensitive!)
 explorer/browser_data/
@@ -11,6 +13,8 @@ pool/browser_data/
 
 # Database
 *.db
+*.db-wal
+*.db-shm
 
 # Logs
 logs/
