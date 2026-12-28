@@ -37,7 +37,7 @@ class TestAdapters:
         monkeypatch.setenv("INHERITED_TEST_KEY", "synthetic")
         binary = executable(tmp_path, f"""
 assert sys.argv[1:6] == ['exec','--ephemeral','--sandbox','read-only','-C']
-assert sys.argv[6] == os.getcwd() and sys.argv[7] == '-o' and sys.argv[9:] == ['-']
+assert sys.argv[6] == os.getcwd() and sys.argv[7] == '-o' and sys.argv[-1] == '-'
 assert sys.stdin.read() == 'prompt'
 assert os.environ['HOME'] == '/synthetic/a' and 'INHERITED_TEST_KEY' not in os.environ
 assert os.getsid(0) == os.getpid()
@@ -56,10 +56,10 @@ if answer is not None:
     async def test_json(self, tmp_path, adapter):
         binary = executable(tmp_path, f"""
 if {adapter is GeminiCLIAdapter}:
-    assert sys.argv[1:] == ['-p','prompt','--output-format','json']
+    assert sys.argv[1:5] == ['-p','prompt','--output-format','json'] and '--no-server' in sys.argv
     key = 'response'
 else:
-    assert sys.argv[1:] == ['-p','--output-format','json'] and sys.stdin.read() == 'prompt'
+    assert sys.argv[1:4] == ['-p','--output-format','json'] and '--tools' in sys.argv and sys.stdin.read() == 'prompt'
     key = 'result'
 print(json.dumps({{key:'answer', 'usage':{{'input_tokens':2,'output_tokens':3}}}}))
 """)

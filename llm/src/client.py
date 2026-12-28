@@ -11,6 +11,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import aiohttp
@@ -295,7 +296,8 @@ class LLMClient(LLMClientInterface):
         assert self._cli_pool is not None
         family = self._families.get(backend, backend)
         start = time.monotonic()
-        result = await self._cli_pool.run(family, prompt, timeout=timeout)
+        with TemporaryDirectory() as isolated_workdir:
+            result = await self._cli_pool.run(family, prompt, workdir=isolated_workdir, timeout=timeout)
         usage = result.usage
         fields = {
             "account_id": result.account_id,

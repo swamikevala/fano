@@ -100,8 +100,10 @@ class _Adapter:
 
 class CodexCLIAdapter(_Adapter):
     def command(self, prompt, workdir, output):
-        return ["exec", "--ephemeral", "--sandbox", "read-only", "-C", workdir,
-                "-o", output, "-"], prompt
+        return [
+            "exec", "--ephemeral", "--sandbox", "read-only", "-C", workdir,
+            "-o", output, "--skip-git-repo-check", "-c", 'model_reasoning_effort="high"', "-",
+        ], prompt
 
     def parse(self, stdout, output):
         text = output.read_text(encoding="utf-8").strip()
@@ -136,14 +138,14 @@ class GeminiCLIAdapter(_JSONAdapter):
     answer_key = "response"
 
     def command(self, prompt, workdir, output):
-        return ["-p", prompt, "--output-format", "json"], ""
+        return ["-p", prompt, "--output-format", "json", "--no-server", "--disable-slash-commands", "--effort", "medium"], ""
 
 
 class ClaudeCLIAdapter(_JSONAdapter):
     answer_key = "result"
 
     def command(self, prompt, workdir, output):
-        return ["-p", "--output-format", "json"], prompt
+        return ["-p", "--output-format", "json", "--tools", ""], prompt
 
 
 class CLIBackendPool:
