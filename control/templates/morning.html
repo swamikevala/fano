@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Morning Edition — Fano v3</title>
+  <style>
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Georgia, "Iowan Old Style", serif; background: var(--bg); color: var(--text); line-height: 1.7; }
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a.active, nav .links a:hover { color: var(--gold); }
+    main { max-width: 1020px; margin: 28px auto; padding: 0 24px 60px; }
+    .ledger { background: linear-gradient(135deg, #192030, #141822); border: 1px solid var(--gold); border-radius: 10px; padding: 20px 26px; margin-bottom: 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px 28px; margin-bottom: 22px; }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.78rem; font-family: system-ui, sans-serif; background: #1f3334; color: var(--teal); border: 1px solid var(--teal); }
+    details.proof-room { margin-top: 16px; background: #11151e; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
+    details.proof-room summary { cursor: pointer; font-family: system-ui, sans-serif; color: var(--gold); font-weight: 600; }
+    pre { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.88rem; color: #cfd8e8; }
+    .rung { border-left: 3px solid var(--gold); padding-left: 14px; margin: 12px 0; font-family: system-ui, sans-serif; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a class="brand" href="/morning">FANO v3 · Mathematics of Recognition</a>
+    <div class="links">
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a class="active" href="/morning">Morning Edition</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/document">Full Document</a>
+      <a href="/docs">Guide &amp; Docs</a>
+    </div>
+  </nav>
+  <main>
+    <div class="ledger">
+      <h1 style="margin:0 0 6px 0;">The Morning Edition</h1>
+      <p style="margin:0; font-size:1.06rem;">
+        <strong>Honest Research Ledger:</strong>
+        {{ thread_count }} exploration threads · {{ insight_count }} extracted insights ·
+        <strong>{{ verified_count }} survived independent verification</strong> ·
+        {{ story_cards|length }} Companion-Guide chapters ·
+        {{ obstruction_count }} boundary obstructions mapped.
+      </p>
+    </div>
+
+    {% if touchstone %}
+    <div class="card">
+      <h2 style="margin-top:0;">Addition ↔ Multiplication &amp; Foundational Touchstone Horizon (Score: {{ touchstone.overall_horizon_score }})</h2>
+      <p style="color:var(--muted); margin-top:0;">Periodic non-blocking horizon check measuring directional progress toward mainstream mathematical landmarks.</p>
+      {% for r in touchstone.rungs %}
+      <div class="rung">
+        <strong>Rung {{ r.rung }} — {{ r.name }}</strong> ({{ r.passed_checks }}/{{ r.total_checks }} · score {{ r.score }})
+        <div style="color:var(--muted); margin-top:4px;">{{ r.highlights | join(' · ') }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <h2>Companion-Guide Discoveries</h2>
+    {% for item in story_cards %}
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0;">{{ item.section.title }}</h3>
+        <span class="badge">{{ item.badge }}</span>
+      </div>
+      <div style="margin-top:14px; white-space:pre-line;">{{ item.guide_text }}</div>
+      {% if item.proof_text %}
+      <details class="proof-room">
+        <summary>Show me why (Proof Room &amp; Verification Dossier)</summary>
+        <pre>{{ item.proof_text }}</pre>
+      </details>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="card">
+      <p>No Companion-Guide sections drafted yet. Run <code>fano step</code> or start Silence Mode on <a href="/sankalpa" style="color:var(--gold)">/sankalpa</a>.</p>
+    </div>
+    {% endfor %}
+
+    {% if instructive_failure %}
+    <div class="card" style="border-color:#59333a;">
+      <h2 style="color:var(--rose); margin-top:0;">One Instructive Failure (Boundary Obstruction)</h2>
+      <h3>{{ instructive_failure.title }}</h3>
+      <p style="white-space:pre-line;">{{ instructive_failure.body }}</p>
+      {% if instructive_failure.witness %}
+      <pre>Counterexample witness: {{ instructive_failure.witness }}</pre>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if latest_reflection %}
+    <div class="card">
+      <h2 style="margin-top:0;">Latest Autonomous Self-Reflection (<code>fano reflect</code>)</h2>
+      <p style="color:var(--muted); font-family:system-ui,sans-serif; font-size:0.9rem;">
+        Evaluated at {{ latest_reflection.evaluated_at }} · Open hardening backlog items: {{ latest_reflection.open_backlog_count }}
+      </p>
+      <pre>{{ latest_reflection.excerpt }}</pre>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>

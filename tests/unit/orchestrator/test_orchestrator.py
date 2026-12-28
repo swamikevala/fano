@@ -808,3 +808,60 @@ async def test_quota_explicit_zero_precedes_estimate():
         "llm.request.completed", {"module": "explorer", "cost_usd": 0, "estimated_cost_usd": 1.0}
     ))
     assert allocator.get_remaining("explorer") == pytest.approx(5.0)
+
+
+async def test_recovery_checkpoint_succeeds_on_real_sqlite_foreign_keys() -> None:
+    """RED repair 1: checkpoint() on real SQLite StateStore (foreign_keys=ON) must not fail FK check."""
+    from orchestrator.src.recovery import RecoveryManager
+    from shared.store import StateStore
+
+    store = StateStore(":memory:")
+    await store.connect()
+    try:
+        recovery = RecoveryManager(store=store, event_bus=EventBus())
+        await recovery.checkpoint()
+        rows = await store.query_metrics("orchestrator.checkpoint")
+        assert len(rows) == 1
+        assert rows[0]["project_id"] is None
+    finally:
+        await store.close()
+
+
+async def test_orchestrator_starts_long_running_modules_concurrently() -> None:
+    """RED repair 2: Orchestrator.start() must not block forever inside a long-running module.start()."""
+    import asyncio
+    from orchestrator.src.main import Orchestrator
+
+    class _LoopModule(ModuleInterface):
+        def __init__(self, name: str) -> None:
+            self._name = name
+            self.running = False
+
+        @property
+        def module_name(self) -> str:
+            return self._name
+
+        async def initialize(self) -> bool:
+            return True
+
+        async def start(self) -> None:
+            self.running = True
+            while self.running:
+                await asyncio.sleep(0.02)
+
+        async def stop(self) -> None:
+            self.running = False
+
+        async def health_check(self) -> HealthStatus:
+            return HealthStatus(module=self._name, healthy=self.running, message="ok")
+
+    orch = Orchestrator(store=AsyncMock(), event_bus=EventBus(), config=_make_config())
+    mod_a = _LoopModule("explorer")
+    mod_b = _LoopModule("researcher")
+    orch.register_module(mod_a)
+    orch.register_module(mod_b)
+
+    await asyncio.wait_for(orch.start(), timeout=0.25)
+    assert mod_a.running is True and mod_b.running is True
+    await asyncio.wait_for(orch.stop(), timeout=0.25)
+    assert mod_a.running is False and mod_b.running is False

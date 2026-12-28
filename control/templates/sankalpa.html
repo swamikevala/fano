@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Set the Sankalpa — Fano v3</title>
+  <style>
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Georgia, "Iowan Old Style", serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; letter-spacing: 0.03em; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a.active, nav .links a:hover { color: var(--gold); }
+    main { max-width: 1100px; margin: 28px auto; padding: 0 24px 60px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 22px 26px; margin-bottom: 22px; }
+    h1, h2, h3 { margin-top: 0; color: #f6f8fc; font-weight: 600; }
+    .subtitle { color: var(--muted); font-family: system-ui, sans-serif; font-size: 0.95rem; }
+    textarea, input[type="text"], select { width: 100%; background: #10141d; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 0.96rem; margin-top: 6px; }
+    .grid2 { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 20px; }
+    @media (max-width: 820px) { .grid2 { grid-template-columns: 1fr; } }
+    button { background: var(--gold); color: #12151c; border: none; border-radius: 6px; padding: 10px 18px; font-weight: 700; cursor: pointer; font-family: system-ui, sans-serif; }
+    button.secondary { background: #252e40; color: var(--text); }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-family: system-ui, sans-serif; background: #232c3d; color: var(--teal); margin-right: 6px; }
+    .seed-row { border-top: 1px solid var(--border); padding: 11px 0; font-size: 0.95rem; }
+    .checklist li { list-style: none; padding: 6px 0; font-family: system-ui, sans-serif; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a class="brand" href="/morning">FANO v3 · Mathematics of Recognition</a>
+    <div class="links">
+      <a class="active" href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/document">Full Document</a>
+      <a href="/docs">Guide &amp; Docs</a>
+    </div>
+  </nav>
+  <main>
+    <div class="card">
+      <h1>Set the Sankalpa — North-Star Objective</h1>
+      <p class="subtitle">Define the foundational question guiding autonomous exploration, verification, contemplative resonance, and Companion-Guide writing.</p>
+      {% if project %}
+      <textarea id="goalText" rows="5">{{ project.goal }}</textarea>
+      <div style="margin-top:12px; display:flex; gap:12px; align-items:center;">
+        <button onclick="saveGoal('{{ project.id }}')">Save North-Star Sankalpa</button>
+        <span id="goalStatus" class="subtitle"></span>
+      </div>
+      {% else %}
+      <p>No active project yet — run <code>fano bootstrap</code>.</p>
+      {% endif %}
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Plant a New Research Seed</h2>
+        <input id="seedText" type="text" placeholder="e.g., When X + Y + Z = 0, which carry invariants determine the radical of XYZ?">
+        <div style="display:flex; gap:10px; margin-top:10px;">
+          <select id="seedType" style="width:160px;">
+            <option value="question">Question</option>
+            <option value="conjecture">Conjecture</option>
+            <option value="axiom">Axiom</option>
+          </select>
+          <input id="seedTags" type="text" placeholder="tags: structured_zero, addition_multiplication, pratyabhijna">
+          <button onclick="plantSeed('{{ project.id if project else '' }}')">Plant</button>
+        </div>
+        <h3 style="margin-top:22px;">Harvested Corpus &amp; Seed Garden ({{ seed_total }} seeds · {{ active_seed_count }} active)</h3>
+        <p class="subtitle">
+          <span class="pill">{{ prior_theorems }} Established Theorems</span>
+          <span class="pill">{{ prior_obstructions }} Obstructions</span>
+          <span class="pill">{{ resonance_cards }} Resonance Cards</span>
+          {% if private_notes %}<span class="pill">{{ private_notes }} Private Brief Notes</span>{% endif %}
+        </p>
+        <div style="max-height: 360px; overflow-y: auto;">
+          {% for s in seeds %}
+          <div class="seed-row">
+            <span class="pill">{{ s.type.value }} · P{{ s.priority }}</span>
+            {{ s.text[:220] }}{% if s.text|length > 220 %}...{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>Subscription Allowance &amp; 8-Day Runway</h2>
+          <p class="subtitle">Limits weekly token burn across <code>codex/codex-b</code>, <code>agy/agy-b</code>, and <code>claude/claude-b</code> (90% in silence, 20% normal work).</p>
+          <input id="allowanceSlider" type="range" min="5" max="95" value="{{ allowance_pct }}" style="width:100%;" oninput="document.getElementById('pctVal').innerText=this.value+'%'" {% if not is_owner %}disabled{% endif %}>
+          <p style="font-family:system-ui,sans-serif;">
+            Weekly Allowance: <strong id="pctVal">{{ allowance_pct }}%</strong> ·
+            Daily Runway Slice ({{ silence_days }} days): <strong>~{{ daily_slice_pct }}%/day</strong>
+          </p>
+          {% if is_owner %}
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button onclick="setAllowance(90, 'start')">Begin Silence Mode (90%)</button>
+            <button class="secondary" onclick="setAllowance(20, 'resume')">Normal Work Mode (20%)</button>
+            <button class="secondary" onclick="toggleDaemon('pause')">Pause Daemon</button>
+          </div>
+          {% else %}
+          <p class="subtitle">Collaborator view: you can plant seeds and comment on ideas; scheduling is owner-locked.</p>
+          {% endif %}
+          <p id="allowanceMsg" class="subtitle"></p>
+        </div>
+
+        <div class="card">
+          <h2>"Safe to Leave" Preflight Checklist</h2>
+          <ul id="preflightList" class="checklist" style="padding-left:0;">
+            <li>Checking runtime readiness...</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script>
+    async function loadPreflight() {
+      const r = await fetch('/api/status/preflight');
+      const j = await r.json();
+      if (!j.ok) return;
+      document.getElementById('preflightList').innerHTML = j.data.checks.map(c =>
+        `<li>${c.ok ? '✓' : '⚠'} <strong>${c.name}</strong> — <span style="color:#9aa5b8">${c.detail}</span></li>`
+      ).join('');
+    }
+    async function saveGoal(pid) {
+      const goal = document.getElementById('goalText').value;
+      const r = await fetch(`/api/projects/${pid}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({goal})});
+      const j = await r.json();
+      document.getElementById('goalStatus').innerText = j.ok ? 'Saved.' : (j.error || 'Error');
+    }
+    async function plantSeed(pid) {
+      const text = document.getElementById('seedText').value.trim();
+      if (!text || !pid) return;
+      const type = document.getElementById('seedType').value;
+      const tags = document.getElementById('seedTags').value.split(',').map(s=>s.trim()).filter(Boolean);
+      const r = await fetch('/api/seeds', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({project_id:pid, text, type, priority:9, tags})});
+      if ((await r.json()).ok) location.reload();
+    }
+    async function setAllowance(pct, action) {
+      document.getElementById('allowanceSlider').value = pct;
+      document.getElementById('pctVal').innerText = pct + '%';
+      const r = await fetch('/api/status/allowance', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({weekly_allowance_pct:pct})});
+      if (action) await fetch('/api/status/daemon', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action, weekly_allowance_pct:pct})});
+      const j = await r.json();
+      document.getElementById('allowanceMsg').innerText = j.ok ? `Allowance updated to ${pct}% (${action}).` : j.error;
+    }
+    async function toggleDaemon(action) {
+      const pct = parseInt(document.getElementById('allowanceSlider').value, 10);
+      const r = await fetch('/api/status/daemon', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action, weekly_allowance_pct:pct})});
+      const j = await r.json();
+      document.getElementById('allowanceMsg').innerText = j.ok ? `Daemon state: ${action}` : j.error;
+    }
+    loadPreflight();
+  </script>
+</body>
+</html>

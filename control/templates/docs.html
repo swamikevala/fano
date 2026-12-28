@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Getting Started &amp; User Guide — Fano v3</title>
+  <style>
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; }
+    body { margin: 0; font-family: Georgia, "Iowan Old Style", serif; background: var(--bg); color: var(--text); line-height: 1.75; }
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    nav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.94rem; }
+    nav .links a.active, nav .links a:hover { color: var(--gold); }
+    main { max-width: 960px; margin: 30px auto; padding: 0 24px 70px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px 28px; margin-bottom: 22px; }
+    h1, h2, h3 { margin-top: 0; color: #f6f8fc; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, monospace; background: #10141d; border-radius: 5px; }
+    code { padding: 2px 6px; font-size: 0.88rem; color: var(--gold); }
+    pre { padding: 14px 16px; overflow-x: auto; border: 1px solid var(--border); color: #d5deef; font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a class="brand" href="/morning">FANO v3 · Mathematics of Recognition</a>
+    <div class="links">
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/document">Full Document</a>
+      <a class="active" href="/docs">Guide &amp; Docs</a>
+    </div>
+  </nav>
+  <main>
+    <div class="card">
+      <h1>Welcome to Fano v3 — Getting Started Guide</h1>
+      <p>Fano is an autonomous mathematical discovery, cross-domain contemplative resonance, independent verification, and <strong>Companion-Guide</strong> synthesis platform. It explores foundational mathematical ideas continuously in the background using multi-model consensus panels (<code>Codex</code> + <code>Gemini</code> + <code>Claude</code>) while keeping proof claims strictly separated from intuition and unverified agreement.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Navigating the Four Core Screens</h2>
+      <ul>
+        <li><strong><a href="/sankalpa" style="color:var(--gold)">Sankalpa &amp; Seeds (/sankalpa)</a></strong> — Set the overarching North-Star research goal, plant new axioms/questions/conjectures, inspect harvested prior theorems, and set the weekly subscription allowance (e.g., <strong>90%</strong> during an 8-day retreat, <strong>20%</strong> during regular work weeks).</li>
+        <li><strong><a href="/morning" style="color:var(--gold)">The Morning Edition (/morning)</a></strong> — Read discoveries written as an <strong>Intuitive Companion Guide</strong> first (concrete image, small worked example, visual diagram, and <em>"Where the Analogy Breaks"</em>), with dense formal proofs tucked inside the expandable <em>"Show me why (Proof Room)"</em> drawer. Also displays the <strong>Addition ↔ Multiplication Touchstone Horizon</strong> and <em>One Instructive Failure</em>.</li>
+        <li><strong><a href="/map" style="color:var(--gold)">The Living Map (/map)</a></strong> — Explore the embedded <code>KnowledgeGraph</code>. Solid teal lines show verified proof support; dotted gold lines show contemplative resonance bridges (e.g. Kashmiri Shaivism / Sanskrit / Śruti motifs). Click any node to ask <em>"What breaks if we remove this?"</em>.</li>
+        <li><strong><a href="/steer" style="color:var(--gold)">Steer (/steer)</a></strong> — Guide open threads with one click: <strong>Deepen</strong>, <strong>Let This Rest</strong>, or <strong>"You Misunderstood Me"</strong>. Collaborators can contribute seeds and steering without altering daemon scheduling.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>2. How Fano Judges Ideas Without Human Babysitting</h2>
+      <ul>
+        <li><strong>Verification Gate:</strong> Unanimous LLM votes never mark a theorem <code>ATTESTED</code> on their own; claims require deterministic verification bound to the exact <code>statement_digest</code>, while counterexamples become permanent <code>OBSTRUCTION</code> boundary walls.</li>
+        <li><strong>Blinded Contemplative Resonance:</strong> Passages from Kṣemarāja's <em>Pratyabhijñāhṛdayam</em>, <em>Spanda</em>, Pāṇini, Śruti/Svara, or Sadhguru's teachings are distilled into a jargon-free relational skeleton with &ge;3 candidate math models and a kill condition, then tested by a <strong>blinded adversarial model</strong> stripped of spiritual names.</li>
+        <li><strong>Intrinsic Fruitfulness &amp; Circuit Breakers:</strong> Fano rewards definitions that <em>compress pre-existing verified results across multiple domains</em> and automatically cools stagnant or baroque definition chains after 3 unproductive cycles.</li>
+        <li><strong>Graduated Touchstone Horizon:</strong> Periodically measures long-horizon directional progress on <strong>Addition ↔ Multiplication</strong> (triadic Fermat carries, Gaussian representations, held-out zero-sum triad invariant surprise bits &ge; 10.0, and Riemann balanced fluctuations).</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>3. Essential Command-Line Reference (<code>fano</code> CLI)</h2>
+      <pre>fano doctor                                      # Check SQLite FTS5, bwrap, git &amp; CLI pools
+fano bootstrap                                   # Initialize project &amp; KnowledgeGraph
+fano harvest /home/swami/balanced-cube --include-private
+fano seed add "Can clock-free encounters recover cyclic phase?" --type question --priority 10
+fano allowance set 90                            # 90% Silence Mode (use 20 for normal days)
+fano step --live-cli                             # Run one complete research cycle right now
+fano daemon start                                # Run continuously in background
+fano daemon status                               # Inspect PID, heartbeat &amp; allowance
+fano daemon stop                                 # Pause cleanly (watchdog respects this stop!)
+fano touchstone run                              # Run Addition&lt;-&gt;Multiplication horizon checks
+fano reflect --auto-deploy                       # Run 3-model self-reflection &amp; DB backup
+fano watchdog --install-cron                     # Install 5-minute auto-restart cron supervisor</pre>
+      <p style="color:var(--muted); font-size:0.92rem;"><strong>Remote SSH Tunnel Access:</strong> From your laptop, run <code>ssh -L 8080:127.0.0.1:8080 akash</code> and open <code>http://localhost:8080/morning</code>.</p>
+    </div>
+  </main>
+</body>
+</html>

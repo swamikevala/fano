@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fano"
-version = "2.0.0"
-description = "Research Project Assistant — multi-domain research platform"
+version = "3.0.0"
+description = "Fano v3 — Autonomous Relational Mathematics, Contemplative Resonance & Companion-Guide Research Platform"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
@@ -36,6 +36,9 @@ dependencies = [
     "tiktoken>=0.7.0",
     "markdown>=3.5.0",
 ]
+
+[project.scripts]
+fano = "orchestrator.src.cli:main"
 
 [project.optional-dependencies]
 dev = [

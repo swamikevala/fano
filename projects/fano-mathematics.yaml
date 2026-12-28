@@ -1,80 +1,99 @@
-# Project configuration: Fano Mathematics
+# Project configuration: Fano Mathematics v3 — Beyond Accountancy Zero
 # Loaded by shared.config.Config as the project-level configuration.
 
 id: "fano-mathematics"
-name: "The Mathematics of Three"
+name: "Beyond Accountancy Zero: Relational Foundations & the Mathematics of Recognition"
 
 goal: >
-  Explore the mathematical structure that emerges from the principle
-  of "three" -- the idea that the first manifestation is always in the
-  form of three. Investigate its appearance across Indian traditions
-  (yogic systems, Sanskrit grammar, classical music, cosmology) and
-  modern mathematics (finite geometry, group theory, combinatorics).
+  Re-axiomatize the foundations of mathematics beyond external-coordinate
+  "accountancy zero" — where cancellation collapses into an empty 0 that
+  erases internal history — around intrinsic relational distinction,
+  self-generated internal reference, and structured/balanced zero (Sunya /
+  Purna / Madhya), where visible sums vanish while internal phase, order,
+  and carry structure persist without borrowing an external ruler or clock.
 
-  We seek what is natural, elegant, beautiful, interesting, and
-  inevitable -- structure that must exist, not structure we impose.
+  Test whether this relational foundation illuminates the deep relationship
+  between addition and multiplication (zero-sum triadic carries, prime
+  multiplicity preservation, multiplicative divisor-lattice invariants, and balanced Gaussian /
+  Dirichlet zeta fluctuations toward the Riemann Hypothesis) simply,
+  inevitably, and transparently.
 
 context: >
-  This research explores connections between:
-  the Fano plane incidence geometry (7 points, 7 lines, 3 points per line),
-  the Yogic energy system (chakras, nadis, 5 elements),
-  Sanskrit grammar (Panini's system, 14 Maheshvara Sutras),
-  the Sriyantra / Srichakra,
-  Indian classical music theory (12 swaras, 22 shrutis, 72 melakartas),
-  and Yogic/Tantric cosmology and practice systems.
+  Anchored in verified results from the Balanced Cube & Recognition corpus
+  (cyclic torsor carries, two-runner hidden-clock recovery, seven perspectives
+  and two disjoint Fano planes PG(2,2) from universal reversible recording and
+  from Pramatr-Prameya-Pramana, the 8+48 Clifford D8 memory split, primitive
+  zero-sum triads X+Y+Z=0 preserving exact prime depth in Fermat carries
+  Phi_p = (X^p+Y^p+Z^p)/p, Panini's lopa/Mahesvara ha-duplication theorem,
+  unwrapped three-count Sruti/Svara commas, and N_bal(2m) = r_2(m)r_6(m)
+  balanced zeta series). Draws fertile structural inspiration from Kashmiri
+  Shaivism (Kshemaraja's Pratyabhijnahrdayam, Utpaladeva, Spanda, Siva Sutras),
+  Sanskrit grammar, Indian classical music, and Sadhguru's teachings — always
+  subjecting contemplative resonances to blinded adversarial mathematical
+  refutation and independent verification.
 
 evaluation_criteria:
   - name: "rigor"
-    description: "Are the claims logically sound and verifiable?"
+    description: "Are claims logically sound, boundary-qualified, and backed by deterministic verification or explicit counterexample checks?"
     weight: 1.0
-  - name: "structural_depth"
-    description: "Is this a genuine structural connection, not surface-level pattern matching?"
+  - name: "explanatory_compression"
+    description: "Does this definition or theorem genuinely shorten and unify pre-existing results across domains net of its own definition cost?"
     weight: 1.0
   - name: "naturalness"
-    description: "Does this feel discovered rather than invented? Inevitable rather than forced?"
+    description: "Does the structure arise inevitably without arbitrary coordinate choices, external clocks, or baroque auxiliary machinery?"
     weight: 1.0
-  - name: "cross_domain_bridging"
-    description: "Does this connect multiple domains in a meaningful way?"
-    weight: 0.8
-  - name: "tradition_alignment"
-    description: "Does this align with how these traditions understand themselves?"
-    weight: 0.7
+  - name: "addition_multiplication_depth"
+    description: "Does this shed genuine verifiable light on how additive balance/cancellation constrains multiplicative prime structure?"
+    weight: 0.9
+  - name: "companion_clarity"
+    description: "Can an intelligent non-specialist follow the intuitive image, worked example, diagram, and failure boundary before entering the Proof Room?"
+    weight: 0.9
 
 exploration_guidance: >
-  Follow your mathematical curiosity. Let the structure reveal itself.
-  If something feels forced, abandon it. If something feels inevitable,
-  pursue it -- even if it seems unrelated to anything practical.
+  Forbid unexamined external coordinates, global step clocks, and empty
+  scalar zero assumptions when formulating foundational definitions. Ask
+  what internal comparison survives visible cancellation. Whenever a
+  contemplative teaching (Kshemaraja, Spanda, Panini, Sadhguru) suggests a
+  structural motif, strip all devotional/Sanskrit labels, compare against
+  the simplest quotient/fiber baseline, state a sharp kill condition, and
+  try hard to falsify it on small finite examples first.
 
-  The standard to aspire to: "This HAS to be true. It would be
-  bizarre if it weren't."
+  Abandon baroque definition chains that prove no verified downstream results.
+  Turn counterexamples into permanent Obstruction walls that map the true
+  boundary of the phenomenon.
 
 document_guidance: >
-  The document should build from first principles. Start with the
-  simplest structures and develop toward the profound. Each section
-  should feel like a natural next step from the previous one.
-
-  Use precise mathematical language but remain accessible to someone
-  with undergraduate mathematics background.
+  Write every main section as an Intuitive Companion Guide first:
+  1. Begin with a concrete everyday image (runners on a track, a wheel carry,
+     three cancelling forces, a silent musical interval).
+  2. Walk through a small explicit numerical or finite worked example.
+  3. Include a clean ASCII or Mermaid diagram showing the structure.
+  4. State "Where the Analogy Breaks" honestly (known obstructions & limits).
+  5. Place dense formal proofs, citations, and verification certificates in
+     the linked "---PROOF_ROOM---" appendix dossier so intuition stays clear.
 
 seed_modification_enabled: true
 seed_modification_require_approval: false
 
 research_domains:
-  - name: "finite_geometry"
-    keywords: ["Fano plane", "projective plane", "incidence geometry", "PG(2,2)"]
-    source_types: ["academic_paper", "textbook", "lecture_notes"]
+  - name: "relational_foundations"
+    keywords: ["structured zero", "torsor carry", "Fano plane", "PG(2,2)", "reversible recording", "Clifford Cl(3,0)"]
+    source_types: ["prior_corpus", "academic_paper", "monograph"]
     extraction_patterns:
       - "\\b(?:theorem|lemma|proposition|corollary)\\s+\\d"
-  - name: "yogic_systems"
-    keywords: ["chakra", "nadi", "kundalini", "tantra"]
+  - name: "addition_and_multiplication"
+    keywords: ["zero-sum triad", "Witt carry", "Fermat quotient", "discriminant", "ABC conjecture", "multiplicative divisor structure", "quadratic reciprocity"]
+    source_types: ["academic_paper", "arxiv", "prior_corpus"]
+  - name: "riemann_and_spectral_balance"
+    keywords: ["Gaussian integers", "Dirichlet series", "Riemann zeta", "E8 theta series", "balance parity", "Maass forms"]
+    source_types: ["academic_paper", "arxiv", "prior_corpus"]
+  - name: "kashmiri_shaivism_pratyabhijna"
+    keywords: ["Kshemaraja", "Pratyabhijnahrdayam", "Utpaladeva", "Isvarapratyabhijna", "Spandakarika", "Siva Sutras", "Madhya", "Panchakrtya"]
     source_types: ["traditional_text", "commentary", "academic_study"]
-  - name: "sanskrit_grammar"
-    keywords: ["Panini", "Maheshvara Sutras", "Ashtadhyayi"]
-    source_types: ["academic_paper", "traditional_text"]
-  - name: "indian_music"
-    keywords: ["melakarta", "svara", "shruti", "raga"]
-    source_types: ["musicology", "traditional_treatise"]
+  - name: "sanskrit_and_svara"
+    keywords: ["Panini", "Ashtadhyayi", "lopa", "Maheshvara Sutras", "shruti", "svara", "diaschisma", "Sadhguru", "Shesha"]
+    source_types: ["traditional_treatise", "academic_paper", "prior_corpus"]
 
 status: "active"
-created_at: "2025-01-01T00:00:00"
-updated_at: "2025-01-01T00:00:00"
+created_at: "2026-12-28T00:00:00+00:00"
+updated_at: "2026-12-28T00:00:00+00:00"
