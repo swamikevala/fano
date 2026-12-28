@@ -6,12 +6,14 @@ Schema defined in store_schema.py, hydration in store_hydrate.py.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, TypeVar
 
 import aiosqlite
 
@@ -80,13 +82,69 @@ def _enum_val(v: Any) -> Any:
 
 # ── StateStore ───────────────────────────────────────────────
 
+_T = TypeVar("_T")
+
+
+async def _settle(operation: Awaitable[_T]) -> _T:
+    """Drain a submitted operation even if the caller is cancelled repeatedly."""
+    pending = asyncio.ensure_future(operation)
+    cancelled = None
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError as exc:
+            cancelled = cancelled or exc
+        except BaseException:
+            break  # Retrieve the exception below, preserving any cancellation.
+    try:
+        return pending.result()
+    finally:
+        if cancelled is not None:
+            raise cancelled
+
+
 class StateStore(StateStoreInterface):
     def __init__(self, db_path: str | Path):
         self._db_path = str(db_path)
         self._db: aiosqlite.Connection | None = None
-        self._in_transaction: bool = False
+        self._gate = threading.Lock()
+        self._owner: asyncio.Task | None = None
+        self._released: asyncio.Future | None = None
+
+    @asynccontextmanager
+    async def _exclusive(self) -> AsyncIterator[None]:
+        # A future belongs only to the current scope. An idle store can move
+        # between Flask request loops, even after same-loop contention.
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        while not self._gate.acquire(blocking=False):
+            released = self._released
+            if released is None or released.get_loop() is not loop:
+                raise StoreError("Store busy on another event loop")
+            if self._owner is task:
+                raise StoreError("Nested transaction or lifecycle operation")
+            await asyncio.shield(released)
+        try:
+            self._released = loop.create_future()
+            self._owner = task
+            try:
+                yield
+            finally:
+                self._owner = None
+                self._released.set_result(None)
+                self._released = None
+        finally:
+            self._gate.release()
 
     async def connect(self) -> None:
+        async with self._exclusive():
+            try:
+                await _settle(self._connect())
+            except BaseException:
+                await _settle(self._disconnect())
+                raise
+
+    async def _connect(self) -> None:
         if self._db is None:
             self._db = await aiosqlite.connect(self._db_path)
             self._db.row_factory = aiosqlite.Row
@@ -97,27 +155,67 @@ class StateStore(StateStoreInterface):
         await self._db.commit()
 
     async def close(self) -> None:
-        if self._db:
-            await self._db.close()
-            self._db = None
+        async with self._exclusive():
+            await _settle(self._disconnect())
+
+    async def _disconnect(self) -> None:
+        db, self._db = self._db, None
+        if db is not None:
+            await db.close()
+
+    async def _rollback(self) -> None:
+        try:
+            await self._db.rollback()
+        except BaseException:
+            await self._disconnect()
+            raise
+
+    async def _commit(self) -> None:
+        try:
+            await self._db.commit()
+        except BaseException:
+            await self._rollback()
+            raise
+
+    @asynccontextmanager
+    async def _write(self, *, explicit: bool = False) -> AsyncIterator[None]:
+        if not explicit and self._owner is asyncio.current_task():
+            yield
+            return
+        async with self._exclusive():
+            if self._db is None:
+                raise StoreError("Store is disconnected")
+            try:
+                if explicit:
+                    await _settle(self._db.execute("BEGIN"))
+                yield
+            except BaseException as error:
+                try:
+                    await _settle(self._rollback())
+                except BaseException as cleanup:
+                    if isinstance(error, asyncio.CancelledError):
+                        raise error from cleanup
+                    raise
+                raise
+            # Once submitted, commit decides the outcome even on cancellation.
+            await _settle(self._commit())
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
-        assert self._db is not None
-        await self._db.execute("BEGIN")
-        self._in_transaction = True
-        try:
+        async with self._write(explicit=True):
             yield
-            await self._db.commit()
-        except Exception:
-            await self._db.rollback()
-            raise
-        finally:
-            self._in_transaction = False
 
-    async def _maybe_commit(self) -> None:
-        if not self._in_transaction:
-            await self._db.commit()
+    async def _execute_write(self, sql: str, params: list | tuple, *,
+                             missing: str | None = None) -> None:
+        try:
+            async with self._write():
+                cur = await _settle(self._db.execute(sql, params))
+                if missing is not None and cur.rowcount == 0:
+                    raise StoreError(missing)
+        except StoreError:
+            raise
+        except Exception as exc:
+            raise StoreError(str(exc)) from exc
 
     # ── generic helpers ──────────────────────────────────────
 
@@ -135,13 +233,7 @@ class StateStore(StateStoreInterface):
                 vals.append(_enum_val(v))
         placeholders = ",".join("?" for _ in cols)
         sql = f"INSERT INTO {table} ({','.join(cols)}) VALUES ({placeholders})"
-        try:
-            await self._db.execute(sql, vals)
-            await self._maybe_commit()
-        except StoreError:
-            raise
-        except Exception as exc:
-            raise StoreError(str(exc)) from exc
+        await self._execute_write(sql, vals)
 
     async def _get_row(self, table: str, where: str, params: tuple) -> dict | None:
         sql = f"SELECT * FROM {table} WHERE {where}"
@@ -178,15 +270,7 @@ class StateStore(StateStoreInterface):
             vals.append(datetime.now(timezone.utc).isoformat())
         vals.append(id_val)
         sql = f"UPDATE {table} SET {','.join(sets)} WHERE {id_col}=?"
-        try:
-            cur = await self._db.execute(sql, vals)
-            if cur.rowcount == 0:
-                raise StoreError(f"{table} {id_val} not found")
-            await self._maybe_commit()
-        except StoreError:
-            raise
-        except Exception as exc:
-            raise StoreError(str(exc)) from exc
+        await self._execute_write(sql, vals, missing=f"{table} {id_val} not found")
 
     # ── System Settings ──────────────────────────────────────
 
@@ -196,14 +280,10 @@ class StateStore(StateStoreInterface):
 
     async def set_setting(self, key: str, value: str) -> None:
         now = datetime.now(timezone.utc).isoformat()
-        try:
-            await self._db.execute(
-                "INSERT OR REPLACE INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                (key, value, now),
-            )
-            await self._maybe_commit()
-        except Exception as exc:
-            raise StoreError(str(exc)) from exc
+        await self._execute_write(
+            "INSERT OR REPLACE INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
+            (key, value, now),
+        )
 
     async def list_settings(self, prefix: str | None = None) -> dict[str, str]:
         if prefix:
@@ -504,11 +584,7 @@ class StateStore(StateStoreInterface):
         cols = ",".join(data.keys())
         placeholders = ",".join("?" for _ in data)
         sql = f"INSERT INTO events ({cols}) VALUES ({placeholders})"
-        try:
-            await self._db.execute(sql, list(data.values()))
-            await self._maybe_commit()
-        except Exception as exc:
-            raise StoreError(str(exc)) from exc
+        await self._execute_write(sql, list(data.values()))
 
     async def list_events(self, since: datetime | None = None,
                           topic: str | None = None) -> list[Event]:
@@ -538,11 +614,7 @@ class StateStore(StateStoreInterface):
         cols = ",".join(data.keys())
         placeholders = ",".join("?" for _ in data)
         sql = f"INSERT INTO metrics ({cols}) VALUES ({placeholders})"
-        try:
-            await self._db.execute(sql, list(data.values()))
-            await self._maybe_commit()
-        except Exception as exc:
-            raise StoreError(str(exc)) from exc
+        await self._execute_write(sql, list(data.values()))
 
     async def query_metrics(self, name: str,
                             since: datetime | None = None) -> list[dict]:

@@ -1,7 +1,9 @@
 """Tests for shared.store — StateStore (SQLite backend)."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -796,3 +798,309 @@ async def test_list_projects_filtered_by_owner(store: StateStore):
     b_projects = await store.list_projects(owner_id="u-b")
     assert len(b_projects) == 1
     assert b_projects[0].id == "p-b"
+
+
+# ── Write ownership and settlement ───────────────────────────
+
+@pytest.fixture
+async def disk_store(tmp_path):
+    db = StateStore(tmp_path / "ownership.db")
+    await db.connect()
+    try:
+        yield db
+    finally:
+        async with asyncio.timeout(5):
+            await db.close()
+
+
+async def _reopen(db):
+    await db.close()
+    await db.connect()
+
+
+@asynccontextmanager
+async def _running(operation):
+    attempted = asyncio.Event()
+
+    async def run():
+        attempted.set()
+        return await operation
+
+    task = asyncio.create_task(run())
+    try:
+        async with asyncio.timeout(5):
+            await attempted.wait()
+            # Give any immediately scheduled database operation a turn.
+            await asyncio.sleep(0)
+            yield task
+    finally:
+        task.cancel()
+        async with asyncio.timeout(5):
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def _partial(db, ready):
+    async with db.transaction():
+        await db.set_setting("partial", "yes")
+        ready.set()
+        await asyncio.Event().wait()
+
+
+async def test_transaction_preserves_independent_writer(disk_store):
+    db = disk_store
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def abort():
+        async with db.transaction():
+            await db.set_setting("partial", "yes")
+            ready.set()
+            await release.wait()
+            raise ValueError("abort")
+
+    async with _running(abort()) as owner:
+        await ready.wait()
+        async with _running(db.set_setting("independent", "yes")) as writer:
+            await db.get_setting("partial")
+            release.set()
+            with pytest.raises(ValueError, match="abort"):
+                await owner
+            await writer
+    await _reopen(db)
+    assert await db.get_setting("independent") == "yes"
+    assert await db.get_setting("partial") is None
+
+
+async def test_cancelled_transaction_discards_partial_write(disk_store):
+    db = disk_store
+    ready = asyncio.Event()
+    async with _running(_partial(db, ready)) as owner:
+        await ready.wait()
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+    await db.set_setting("later", "yes")
+    await _reopen(db)
+    assert await db.get_setting("later") == "yes"
+    assert await db.get_setting("partial") is None
+
+
+async def _contend(db, route):
+    if route == "insert":
+        await db.create_project(_project("new"))
+    elif route == "update":
+        await db.update_project("proj-1", name="changed")
+    elif route == "event":
+        await db.persist_event(Event(topic="test", timestamp=_now(), source="test",
+                                     payload={}, correlation_id="corr"))
+    elif route == "metric":
+        await db.record_metric("proj-1", "hits", 1)
+    elif route == "transaction":
+        async with db.transaction():
+            await db.set_setting("other", "yes")
+    else:
+        await db.set_setting("other", "yes")
+
+
+@pytest.mark.parametrize("route", ["insert", "update", "setting", "event", "metric", "transaction"])
+@pytest.mark.parametrize("outcome", ["commit", "raise", "cancel"])
+async def test_writer_matrix(disk_store, route, outcome):
+    db = disk_store
+    await db.create_project(_project())
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def own():
+        async with db.transaction():
+            await db.set_setting("owner", "yes")
+            ready.set()
+            await release.wait()
+            if outcome == "raise":
+                raise ValueError("abort")
+
+    async with _running(own()) as owner:
+        await ready.wait()
+        with patch.object(db._db, "execute", wraps=db._db.execute) as execute, \
+                patch.object(db._db, "commit", wraps=db._db.commit) as commit:
+            async with _running(_contend(db, route)) as writer:
+                execute.assert_not_called()
+                commit.assert_not_called()
+                assert not writer.done()
+                if outcome == "cancel":
+                    owner.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await owner
+                else:
+                    release.set()
+                    if outcome == "raise":
+                        with pytest.raises(ValueError, match="abort"):
+                            await owner
+                    else:
+                        await owner
+                await writer
+
+    await db.set_setting("later", "yes")
+    await _reopen(db)
+    assert await db.get_setting("owner") == ("yes" if outcome == "commit" else None)
+    assert await db.get_setting("later") == "yes"
+    if route == "insert":
+        assert await db.get_project("new")
+    elif route == "update":
+        assert (await db.get_project("proj-1")).name == "changed"
+    elif route == "event":
+        assert [e.topic for e in await db.list_events()] == ["test"]
+    elif route == "metric":
+        assert [m["value"] for m in await db.query_metrics("hits")] == [1]
+    else:
+        assert await db.get_setting("other") == "yes"
+
+
+@asynccontextmanager
+async def _paused(db, method, *, before=False, fail=False):
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = getattr(db._db, method)
+
+    async def pause(*args, **kwargs):
+        if entered.is_set():
+            return await real(*args, **kwargs)
+        if not before:
+            result = await real(*args, **kwargs)
+        entered.set()
+        async with asyncio.timeout(4):
+            await release.wait()
+        if fail:
+            raise RuntimeError("injected failure")
+        return await real(*args, **kwargs) if before else result
+
+    with patch.object(db._db, method, pause):
+        try:
+            yield entered, release
+        finally:
+            release.set()
+
+
+@pytest.mark.parametrize("phase", ["begin", "dml", "commit", "failure"])
+async def test_settlement_matrix(disk_store, phase):
+    db = disk_store
+
+    async def write():
+        if phase == "begin":
+            async with db.transaction():
+                pytest.fail("cancelled BEGIN yielded")
+        else:
+            await db.set_setting("first", "yes")
+
+    method = "commit" if phase == "commit" else "execute"
+    async with _paused(db, method, fail=phase == "failure") as (entered, release):
+        async with _running(write()) as owner:
+            await entered.wait()
+            if phase != "failure":
+                owner.cancel()
+                await asyncio.sleep(0)
+            with patch.object(db._db, "execute", wraps=db._db.execute) as execute:
+                async with _running(db.set_setting("other", "yes")) as writer:
+                    execute.assert_not_called()
+                    assert not owner.done() and not writer.done()
+                    release.set()
+                    with pytest.raises(StoreError if phase == "failure" else asyncio.CancelledError):
+                        await owner
+                    await writer
+    assert not db._db.in_transaction
+    await _reopen(db)
+    assert await db.get_setting("first") == ("yes" if phase == "commit" else None)
+    assert await db.get_setting("other") == "yes"
+
+
+async def test_cancel_waiter_and_repeated_cancel_during_rollback(disk_store):
+    db = disk_store
+    ready = asyncio.Event()
+    async with _running(_partial(db, ready)) as owner:
+        await ready.wait()
+        async with _running(db.set_setting("waiting", "yes")) as waiter:
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+        async with _paused(db, "rollback", before=True) as (entered, release):
+            owner.cancel()
+            await entered.wait()
+            owner.cancel()
+            with patch.object(db._db, "execute", wraps=db._db.execute) as execute:
+                async with _running(db.set_setting("later", "yes")) as writer:
+                    execute.assert_not_called()
+                    assert not writer.done() and not owner.done()
+                    assert db._db.in_transaction
+                    release.set()
+                    with pytest.raises(asyncio.CancelledError):
+                        await owner
+                    await writer
+    await _reopen(db)
+    assert await db.list_settings() == {"later": "yes"}
+
+
+async def test_settlement_rollback_failure(disk_store):
+    db = disk_store
+    ready = asyncio.Event()
+    async with _running(_partial(db, ready)) as owner:
+        await ready.wait()
+        with patch.object(db._db, "rollback", side_effect=RuntimeError("broken")):
+            owner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await owner
+    with pytest.raises(StoreError):
+        await db.set_setting("unsafe", "yes")
+    await _reopen(db)
+    await db.set_setting("safe", "yes")
+    assert await db.list_settings() == {"safe": "yes"}
+
+
+async def test_compat_statement_errors_and_nesting(disk_store):
+    db = disk_store
+    await db.create_project(_project())
+    with pytest.raises(StoreError):
+        await db.create_project(_project())
+    assert not db._db.in_transaction
+    with pytest.raises(StoreError, match="not found"):
+        await db.update_project("missing", name="x")
+    async with db.transaction():
+        await db.set_setting("first", "yes")
+        with pytest.raises(StoreError):
+            async with db.transaction():
+                pytest.fail("nested transaction")
+        with pytest.raises(StoreError):
+            await db.create_project(_project())
+        await db.set_setting("second", "yes")
+    await _reopen(db)
+    assert await db.list_settings() == {"first": "yes", "second": "yes"}
+
+
+@pytest.mark.parametrize("method", ["connect", "close"])
+async def test_compat_lifecycle(disk_store, method):
+    db = disk_store
+    ready = asyncio.Event()
+    async with _running(_partial(db, ready)) as owner:
+        await ready.wait()
+        async with _running(getattr(db, method)()) as lifecycle:
+            assert db._db.in_transaction
+            owner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await owner
+            try:
+                await lifecycle
+            except StoreError:
+                pass
+    await _reopen(db)
+    assert await db.get_setting("partial") is None
+
+
+async def test_compat_foreign_loop(disk_store):
+    db = disk_store
+
+    def write(key):
+        asyncio.run(db.set_setting(key, "yes"))
+
+    async with asyncio.timeout(5):
+        async with db.transaction():
+            with pytest.raises(StoreError):
+                await asyncio.to_thread(write, "foreign")
+        await asyncio.to_thread(write, "sequential")
+        await db.set_setting("local", "yes")
+    await _reopen(db)
+    assert await db.list_settings() == {"sequential": "yes", "local": "yes"}
