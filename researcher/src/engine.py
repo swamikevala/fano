@@ -7,6 +7,7 @@ finding extraction -> evidence linking.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +25,7 @@ from shared.models import (
 from researcher.src.extractor import FindingExtractor
 from researcher.src.questions import QuestionGenerator
 from researcher.src.searcher import SearchExecutor
-from researcher.src.trust import TrustEvaluator
+from researcher.src.trust import TrustEvaluator, _trust_tier
 
 if TYPE_CHECKING:
     from shared.config import Config
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
         EventBusInterface,
         Insight,
         LLMClientInterface,
+        Project,
         StateStoreInterface,
     )
 
@@ -57,7 +59,7 @@ class ResearcherEngine(ModuleInterface):
         self._running = False
 
         self._question_gen = QuestionGenerator(llm_client, config)
-        self._searcher = SearchExecutor(llm_client, config)
+        self._searcher = SearchExecutor(llm_client, config, store)
         self._trust_evaluator = TrustEvaluator(consensus, store, config)
         self._extractor = FindingExtractor(llm_client, config)
 
@@ -180,7 +182,7 @@ class ResearcherEngine(ModuleInterface):
         all_findings: list[Finding] = []
         for question in questions:
             results = await self._searcher.search(
-                question, project.research_domains,
+                question, project.research_domains, project_id=project.id,
             )
             for sr in results:
                 findings = await self._evaluate_and_extract(
@@ -198,12 +200,15 @@ class ResearcherEngine(ModuleInterface):
             work["topic"], work["context"], project,
         )
         for question in questions:
-            await self._searcher.search(question, project.research_domains)
+            await self._searcher.search(question, project.research_domains, project_id=project.id)
 
     async def _evaluate_and_extract(
         self, sr: SearchResult, insight: Insight, project: Project,
     ) -> list[Finding]:
         """Evaluate trust, then extract findings if trusted."""
+        existing = await self._store.get_source_by_url(sr.url, project.id)
+        if existing and existing.domain == "private_local":
+            return []
         now = datetime.now(timezone.utc)
         source = Source(
             id=generate_id(),
@@ -221,12 +226,18 @@ class ResearcherEngine(ModuleInterface):
         score = await self._trust_evaluator.evaluate(
             source, sr.snippet, project,
         )
-        if score < min_trust:
+        if score == 0 or score < min_trust:
             logger.info("researcher.source.skipped", score=score, min_trust=min_trust, url=sr.url)
             return []
-        return await self._extractor.extract(
-            source, sr.snippet, insight, project,
-        )
+        if existing:
+            source = existing
+        else:
+            source = replace(source, trust_score=score, trust_tier=_trust_tier(score), evaluated_at=now)
+            await self._store.create_source(source)
+        findings = await self._extractor.extract(source, sr.snippet, insight, project)
+        for finding in findings:
+            await self._store.create_finding(finding)
+        return findings
 
     async def _publish_evidence(
         self, findings: list[Finding], insight: Insight,

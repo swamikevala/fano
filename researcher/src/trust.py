@@ -110,8 +110,8 @@ class TrustEvaluator:
         self._consensus = consensus
         self._store = store
         self._config = config
-        # Cache: (url, content_hash) -> trust_score
-        self._cache: dict[tuple[str, str | None], int] = {}
+        # The evaluation prompt also depends on the project's goal.
+        self._cache: dict[tuple[str, str, str | None], int] = {}
 
     async def evaluate(
         self,
@@ -120,15 +120,21 @@ class TrustEvaluator:
         project: Project,
     ) -> int:
         """Evaluate source trust. Returns score 0-100."""
-        cache_key = (source.url, source.content_hash)
+        cache_key = (project.id, source.url, source.content_hash)
         if cache_key in self._cache:
             return self._cache[cache_key]
 
         task = TrustEvaluationTask(source, content_summary, project)
         result = await self._consensus.run(task)
 
-        # Convert consensus confidence to 0-100 score
-        score = int(result.confidence * 100)
+        # Confidence measures agreement with the verdict, including rejection.
+        base_ratio = result.scores.get("trust", result.confidence)
+        if result.verdict == Verdict.REJECT:
+            score = min(25, max(0, int(round((1.0 - result.confidence) * 35))))
+        elif result.verdict == Verdict.UNCERTAIN:
+            score = min(49, max(0, int(round(base_ratio * 60))))
+        else:
+            score = min(100, max(0, int(round(base_ratio * 100))))
         tier = _trust_tier(score)
         self._cache[cache_key] = score
 

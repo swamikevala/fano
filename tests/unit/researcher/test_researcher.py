@@ -245,6 +245,97 @@ class TestQuestionGeneration:
 # ── TrustEvaluator tests ─────────────────────────────────────
 
 
+async def test_trust_reject_verdict_never_scores_authoritative(store, sample_project):
+    from researcher.src.trust import TrustEvaluator
+
+    consensus = _mock_consensus()
+    consensus.run.return_value = ConsensusResult(
+        verdict=Verdict.REJECT, confidence=1.0, scores={"trust": 0.1},
+        rounds_completed=1, round_history=[], valid_vote_count=3,
+    )
+    evaluator = TrustEvaluator(consensus, store, _make_config())
+    score = await evaluator.evaluate(
+        _make_source(project_id=sample_project.id), "Untrusted", sample_project,
+    )
+    assert score <= 25
+
+
+async def test_researcher_persists_trusted_sources_and_findings(store):
+    from researcher.src.engine import ResearcherEngine
+
+    project = _make_project()
+    insight = _make_insight(project_id=project.id)
+    await store.create_project(project)
+    await store.create_insight(insight)
+    consensus = _mock_consensus()
+    consensus.run.return_value = _consensus_result(85)
+    llm = _mock_llm_client()
+    llm.send.return_value = LLMResponse(
+        success=True, text=json.dumps([{"summary": "Confirmed", "type": "supports"}]),
+        backend="claude", model="test", token_usage=None, error=None,
+    )
+    bus = EventBus(store=None)
+    engine = ResearcherEngine(store, bus, llm, consensus, _make_config())
+    engine._question_gen.generate = AsyncMock(return_value=["Cyclic groups?"])
+    result = SearchResult("https://example.com/paper", "Groups", "Cyclic groups", "algebra")
+    engine._searcher.search = AsyncMock(return_value=[result])
+    published = []
+
+    async def on_stored(event):
+        published.append(await store.get_finding(event.payload["finding_id"]))
+
+    bus.subscribe("researcher.finding.stored", on_stored)
+    await engine._process_insight(insight)
+
+    assert len(await store.list_sources(project.id)) == 1
+    assert len(await store.list_findings(project.id)) >= 1
+    source = await store.get_source_by_url(result.url, project.id)
+    assert (source.trust_score, source.trust_tier) == (85, "authoritative")
+    assert published == await store.list_findings(project.id, insight.id)
+    assert published[0].source_id == source.id
+    await engine._process_insight(insight)
+    assert await store.list_sources(project.id) == [source]
+    assert len(published) == 2 and published[1].source_id == source.id
+
+
+@pytest.mark.parametrize("verdict,confidence,ratio,expected", [
+    (Verdict.REJECT, 1.0, 0.9, 0),
+    (Verdict.REJECT, 0.0, 0.9, 25),
+    (Verdict.UNCERTAIN, 1.0, 1.0, 49),
+    (Verdict.UNCERTAIN, 0.8, 0.5, 30),
+    (Verdict.ACCEPT, 1.0, 0.754, 75),
+])
+async def test_verdict_scoring(store, sample_project, verdict, confidence, ratio, expected):
+    from researcher.src.trust import TrustEvaluator
+
+    consensus = _mock_consensus()
+    consensus.run.return_value = ConsensusResult(
+        verdict=verdict, confidence=confidence, scores={"trust": ratio},
+        rounds_completed=1, round_history=[], valid_vote_count=3,
+    )
+    evaluator = TrustEvaluator(consensus, store, _make_config())
+    source = _make_source(project_id=sample_project.id)
+    assert await evaluator.evaluate(source, "Summary", sample_project) == expected
+
+
+async def test_unanimous_rejection_stores_nothing(store_with_project, sample_project):
+    from researcher.src.engine import ResearcherEngine
+
+    consensus = _mock_consensus()
+    consensus.run.return_value = _consensus_result(100, Verdict.REJECT)
+    llm = _mock_llm_client()
+    engine = ResearcherEngine(
+        store_with_project, EventBus(store=None), llm, consensus,
+        _make_config({"researcher.trust.min_trust_score": 0}),
+    )
+    result = SearchResult("https://example.com", "Example", "Untrusted", None)
+    insight = _make_insight(project_id=sample_project.id)
+    assert await engine._evaluate_and_extract(result, insight, sample_project) == []
+    assert not await store_with_project.list_sources(sample_project.id)
+    assert not await store_with_project.list_findings(sample_project.id)
+    llm.send.assert_not_awaited()
+
+
 class TestTrustEvaluation:
     @pytest.mark.asyncio
     async def test_trust_evaluation_uses_consensus(self):
