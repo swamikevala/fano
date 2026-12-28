@@ -173,5 +173,17 @@ def test_multi_project_weighted_scheduler_and_scoped_collaborator(tmp_path: Path
         json={"allocations": {"fano-mathematics": 75, "black-holes-research": 25}},
     ).status_code == 200
 
+    # Strict cross-project isolation: live.current_activity & /api/status/events never leak across projects
+    loop.run_until_complete(store.set_setting(
+        "live.current_activity.black-holes-research",
+        json.dumps({"project_id": "black-holes-research", "label": "BH Review", "detail": "Bekenstein-Hawking entropy"}),
+    ))
+    fano_act = owner_client.get("/api/research/activity?project_id=fano-mathematics").get_json()["data"]
+    assert fano_act["current_activity"] is None
+    assert "Hawking" not in json.dumps(fano_act)
+
+    bh_act = owner_client.get("/api/research/activity?project_id=black-holes-research").get_json()["data"]
+    assert bh_act["current_activity"]["detail"] == "Bekenstein-Hawking entropy"
+
     loop.run_until_complete(store.close())
     loop.close()

@@ -659,7 +659,9 @@ async def run_reflection(
         "auto_deploy": auto_deploy,
         "excerpt": panel_notes[0][:500],
     }
-    await store.set_setting("reflection.latest", json.dumps(summary))
+    await store.set_setting(f"reflection.latest.{project.id}", json.dumps(summary))
+    if project.id == "fano-mathematics":
+        await store.set_setting("reflection.latest", json.dumps(summary))
     return summary
 
 
@@ -1254,9 +1256,21 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                     if not projects:
                         await bootstrap_project(store, config, proj_raw)
                         projects = await store.list_projects(status=ProjectStatus.ACTIVE)
-                    config._project = projects[0]
-                    orch, _, shared_llm = build_full_orchestrator(store, config)
+                    shared_bus = EventBus(store=store)
+                    shared_llm = LLMClient(config=config, event_bus=shared_bus)
+                    orchestrators_by_pid: dict[str, Orchestrator] = {}
                     ladder = TouchstoneLadder(store)
+
+                    def _get_isolated_orchestrator(proj_obj: Project) -> Orchestrator:
+                        import copy
+                        if proj_obj.id not in orchestrators_by_pid:
+                            proj_cfg = copy.copy(config)
+                            proj_cfg._project = proj_obj
+                            orch_inst, _, _ = build_full_orchestrator(store, proj_cfg, llm_client=shared_llm)
+                            orchestrators_by_pid[proj_obj.id] = orch_inst
+                        else:
+                            orchestrators_by_pid[proj_obj.id]._config._project = proj_obj
+                        return orchestrators_by_pid[proj_obj.id]
 
                     cycle_sleep = float(config.get("daemon.cycle_interval_seconds", 45))
                     ts_every = max(1, int(config.get("daemon.touchstone_every_n_cycles", 4)))
@@ -1289,8 +1303,12 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                             t0 = time.perf_counter()
                             chosen_proj, proj_share = await select_next_project_weighted(store)
                             if chosen_proj is None:
-                                chosen_proj = projects[0]
-                            config._project = chosen_proj
+                                all_act = await store.list_projects(status=ProjectStatus.ACTIVE)
+                                if not all_act:
+                                    await asyncio.sleep(min(cycle_sleep, 10.0))
+                                    continue
+                                chosen_proj = all_act[0]
+                            orch = _get_isolated_orchestrator(chosen_proj)
 
                             async def _pulse_hb(c_num: int, pid_name: str) -> None:
                                 while True:

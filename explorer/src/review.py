@@ -151,7 +151,8 @@ class ReviewPanel:
         import json as _json
         await self._store.update_insight(insight.id, status=InsightStatus.REVIEWING)
         try:
-            await self._store.set_setting("live.current_activity", _json.dumps({
+            await self._store.set_setting(f"live.current_activity.{project.id}", _json.dumps({
+                "project_id": project.id,
                 "stage": "reviewing_insight",
                 "label": "3-Model Consensus Panel Reviewing Insight",
                 "detail": insight.text[:220],
@@ -283,6 +284,7 @@ class ReviewPanel:
             timestamp=now,
             source="explorer.review_panel",
             payload={
+                "project_id": project.id,
                 "insight_id": insight.id,
                 "verdict": result.verdict.value,
                 "statement_digest": current_digest,

@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from flask import Blueprint, g, request
+from flask import Blueprint, g, request, session
 
 from control.async_utils import run_async
 from shared.models import generate_id
 
-from .helpers import err, get_store, is_current_user_owner, ok, publish_event, require_owner_access
+from .helpers import err, get_allowed_projects, get_store, is_current_user_owner, ok, publish_event, require_owner_access
 
 bp = Blueprint("feedback_v3", __name__, url_prefix="/api/feedback")
 
@@ -38,7 +38,18 @@ def save_feedback_items(store, items: list[dict]) -> None:
 def list_feedback():
     store = get_store()
     status_filter = (request.args.get("status") or "").strip().lower()
+    project_filter = (request.args.get("project_id") or "").strip()
     items = load_feedback_items(store)
+    if not is_current_user_owner():
+        allowed = get_allowed_projects()
+        uname = g.user.username if getattr(g, "user", None) else ""
+        if "*" not in allowed:
+            items = [
+                it for it in items
+                if it.get("project_id") in allowed or it.get("author_username") == uname
+            ]
+    if project_filter:
+        items = [it for it in items if not it.get("project_id") or it.get("project_id") == project_filter]
     if status_filter and status_filter != "all":
         items = [it for it in items if it.get("status") == status_filter]
     items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
@@ -65,8 +76,10 @@ def create_feedback():
     role = "owner" if is_current_user_owner() else "collaborator"
     now = datetime.now(timezone.utc).isoformat()
 
+    proj_id = str(body.get("project_id") or session.get("active_project_id") or "").strip()
     item = {
         "id": generate_id(),
+        "project_id": proj_id,
         "author": author,
         "author_username": author_username,
         "role": role,

@@ -368,7 +368,8 @@ class WebResearchForager:
             spec = await self._choose_next_forage_spec(project)
 
         try:
-            await self._store.set_setting("live.current_activity", json.dumps({
+            await self._store.set_setting(f"live.current_activity.{project.id}", json.dumps({
+                "project_id": project.id,
                 "stage": "foraging_external_sources",
                 "label": f"Reading External Literature ({spec['provider']} · {spec['track']})",
                 "detail": f"Query: {spec['query']} — {spec['rationale']}",

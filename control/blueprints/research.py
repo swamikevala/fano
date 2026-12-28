@@ -46,11 +46,13 @@ def live_activity():
     store = get_store()
     owner_view = is_current_user_owner()
 
-    raw_live = run_async(store.get_setting("live.current_activity"))
+    raw_live = run_async(store.get_setting(f"live.current_activity.{project_id}"))
     current_act = None
     if raw_live:
         try:
-            current_act = json.loads(raw_live)
+            parsed_live = json.loads(raw_live)
+            if isinstance(parsed_live, dict) and parsed_live.get("project_id", project_id) == project_id:
+                current_act = parsed_live
         except ValueError:
             current_act = None
 

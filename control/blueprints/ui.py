@@ -22,7 +22,7 @@ from shared.models import (
 )
 from shared.store import StateStore
 
-from .helpers import get_allowed_projects, get_config, get_store, is_current_user_owner
+from .helpers import check_project_access, get_allowed_projects, get_config, get_store, is_current_user_owner
 
 bp = Blueprint("ui", __name__, url_prefix="")
 
@@ -202,7 +202,9 @@ def morning() -> str:
         if touchstone is None:
             touchstone = run_async(ladder.evaluate(project.id)).to_dict()
 
-    refl_raw = run_async(store.get_setting("reflection.latest"))
+    refl_raw = run_async(store.get_setting(f"reflection.latest.{project.id}")) if project else None
+    if refl_raw is None and project and project.id == "fano-mathematics":
+        refl_raw = run_async(store.get_setting("reflection.latest"))
     latest_reflection = json.loads(refl_raw) if refl_raw else None
 
     verified_count = sum(1 for i in insights if i.status in (InsightStatus.ATTESTED, InsightStatus.INCORPORATED))
@@ -262,10 +264,13 @@ def source_reader(source_id: str):
     """In-App Source Document Reader for downloaded external sources & harvested corpus passages."""
     from urllib.parse import unquote, urlparse
     store = get_store()
-    project = _resolve_active_project(store)
     source = run_async(store.get_source(source_id))
-    if source is None or (project and source.project_id != project.id):
+    if source is None:
         return ("Source not found", 404)
+    denied = check_project_access(source.project_id)
+    if denied:
+        return ("Forbidden", 403)
+    project = run_async(store.get_project(source.project_id))
     if source.domain == "private_local" and not _is_owner(project):
         return ("Forbidden", 403)
 
@@ -347,10 +352,13 @@ def app_feedback_page() -> str:
 def seed_inspector(seed_id: str):
     """Deep Inspector for a Seed: all multi-model thread exchanges + per-model consensus review rounds."""
     store = get_store()
-    project = _resolve_active_project(store)
     seed = run_async(store.get_seed(seed_id))
-    if seed is None or (project and seed.project_id != project.id):
+    if seed is None:
         return ("Seed not found", 404)
+    denied = check_project_access(seed.project_id)
+    if denied:
+        return ("Forbidden", 403)
+    project = run_async(store.get_project(seed.project_id))
 
     all_seeds = run_async(store.list_seeds(seed.project_id))
     parent_seed = next((s for s in all_seeds if s.id == seed.parent_seed_id), None) if seed.parent_seed_id else None
@@ -411,11 +419,14 @@ def insight_inspector_redirect(insight_id: str):
     ins = run_async(store.get_insight(insight_id))
     if ins is None:
         return ("Insight not found", 404)
+    denied = check_project_access(ins.project_id)
+    if denied:
+        return ("Forbidden", 403)
     if ins.source_thread_id:
         thr = run_async(store.get_thread(ins.source_thread_id))
         if thr:
             return redirect(f"/seed/{thr.seed_id}#insight-{ins.id}")
-    return redirect(f"/dashboard#insights")
+    return redirect(f"/dashboard?project_id={ins.project_id}#insights")
 
 
 @bp.route("/")

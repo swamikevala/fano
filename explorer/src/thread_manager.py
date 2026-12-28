@@ -77,7 +77,7 @@ class ThreadManager:
         await self._bus.publish(Event(
             topic="explorer.thread.created",
             timestamp=now, source="explorer.thread_manager",
-            payload={"thread_id": thread.id, "seed_id": seed.id},
+            payload={"project_id": project.id, "thread_id": thread.id, "seed_id": seed.id},
             correlation_id=str(uuid.uuid4()),
         ))
         return thread
@@ -93,7 +93,8 @@ class ThreadManager:
 
         try:
             import json as _json
-            await self._store.set_setting("live.current_activity", _json.dumps({
+            await self._store.set_setting(f"live.current_activity.{project.id}", _json.dumps({
+                "project_id": project.id,
                 "stage": "exploring_seed",
                 "label": f"Exploring Seed — Exchange #{seq} ({role.value} via {backend})",
                 "detail": (seed.text[:220] if seed else f"Thread {thread.id}"),
@@ -178,7 +179,7 @@ class ThreadManager:
         await self._bus.publish(Event(
             topic="explorer.thread.retired",
             timestamp=now, source="explorer.thread_manager",
-            payload={"thread_id": thread.id, "reason": reason},
+            payload={"project_id": thread.project_id, "thread_id": thread.id, "reason": reason},
             correlation_id=str(uuid.uuid4()),
         ))
 

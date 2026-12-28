@@ -16,7 +16,7 @@ from control.async_utils import run_async
 from shared.logging import summarize_operational_logs
 from shared.models import ProjectStatus
 
-from .helpers import err, get_allowed_projects, get_config, get_store, is_current_user_owner, ok, ok_list, paginate, publish_event, require_owner_access, serialize
+from .helpers import check_project_access, err, get_allowed_projects, get_config, get_store, is_current_user_owner, ok, ok_list, paginate, publish_event, require_owner_access, serialize
 
 bp = Blueprint("status_v2", __name__, url_prefix="/api/status")
 
@@ -247,7 +247,26 @@ def metrics():
 def events():
     store = get_store()
     topic = request.args.get("topic")
+    project_id = (request.args.get("project_id") or "").strip()
+    if project_id:
+        denied = check_project_access(project_id)
+        if denied:
+            return denied
+
     rows = run_async(store.list_events(topic=topic))
+    if project_id:
+        rows = [
+            e for e in rows
+            if isinstance(e.payload, dict) and e.payload.get("project_id") == project_id
+        ]
+    elif not is_current_user_owner():
+        allowed = get_allowed_projects()
+        if "*" not in allowed:
+            rows = [
+                e for e in rows
+                if isinstance(e.payload, dict) and e.payload.get("project_id") in allowed
+            ]
+
     rows_newest = list(reversed(rows))
     total = len(rows_newest)
     offset = max(0, request.args.get("offset", 0, type=int))

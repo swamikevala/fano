@@ -1587,7 +1587,7 @@ function loadAllData(forceRender) {
     apiGet('/api/annotations?project_id=' + pid).catch(function() { return []; }),
     apiGetEnvelope('/api/research/sources?project_id=' + pid + '&limit=' + srcLimit).catch(function() { return {data: [], total: 0}; }),
     apiGetEnvelope('/api/research/findings?project_id=' + pid + '&limit=' + findLimit + '&summary_chars=320').catch(function() { return {data: [], total: 0}; }),
-    apiGetEnvelope('/api/status/events?limit=20').catch(function() { return {data: [], total: 0}; }),
+    apiGetEnvelope('/api/status/events?limit=20&project_id=' + pid).catch(function() { return {data: [], total: 0}; }),
     apiGet('/api/status').catch(function() { return null; }),
     apiGet('/api/research/activity?project_id=' + pid).catch(function() { return null; })
   ]).then(function(results) {
