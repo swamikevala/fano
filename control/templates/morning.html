@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Morning Edition — Fano v3</title>
+  {% include "_mathjax_head.html" %}
   <style>
     :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
     * { box-sizing: border-box; }
@@ -53,7 +54,7 @@
       {% for r in touchstone.rungs %}
       <div class="rung">
         <strong>Rung {{ r.rung }} — {{ r.name }}</strong> ({{ r.passed_checks }}/{{ r.total_checks }} · score {{ r.score }})
-        <div style="color:var(--muted); margin-top:4px;">{{ r.highlights | join(' · ') }}</div>
+        <div style="color:var(--muted); margin-top:4px;">{{ r.highlights | join(' · ') | math_inline }}</div>
       </div>
       {% endfor %}
     </div>
@@ -63,28 +64,41 @@
     {% for item in story_cards %}
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h3 style="margin:0;">{{ item.section.title }}</h3>
+        <h3 style="margin:0;">{{ item.section.title | math_inline }}</h3>
         <span class="badge">{{ item.badge }}</span>
       </div>
-      <div style="margin-top:14px; white-space:pre-line;">{{ item.guide_text }}</div>
+      <div style="margin-top:14px;">{{ item.guide_text | math_md }}</div>
       {% if item.proof_text %}
       <details class="proof-room">
         <summary>Show me why (Proof Room &amp; Verification Dossier)</summary>
-        <pre>{{ item.proof_text }}</pre>
+        <div style="margin-top:12px;">{{ item.proof_text | math_md }}</div>
       </details>
       {% endif %}
     </div>
     {% else %}
     <div class="card">
-      <p>No Companion-Guide sections drafted yet. Run <code>fano step</code> or start Silence Mode on <a href="/sankalpa" style="color:var(--gold)">/sankalpa</a>.</p>
+      <p>No Companion-Guide sections incorporated yet — consensus panels are currently reviewing extracted insights below.</p>
     </div>
     {% endfor %}
+
+    {% if emerging_insights %}
+    <h2>Live Emerging Insights ({{ insight_count }} extracted)</h2>
+    {% for ins in emerging_insights %}
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <span class="badge">{{ ins.status.value | upper }}</span>
+        <span style="color:var(--muted); font-family:system-ui,sans-serif; font-size:0.84rem;">Confidence: {{ ins.confidence.value }}{% if ins.tags %} · {{ ins.tags | join(', ') }}{% endif %}</span>
+      </div>
+      {{ ins.text | math_md }}
+    </div>
+    {% endfor %}
+    {% endif %}
 
     {% if instructive_failure %}
     <div class="card" style="border-color:#59333a;">
       <h2 style="color:var(--rose); margin-top:0;">One Instructive Failure (Boundary Obstruction)</h2>
-      <h3>{{ instructive_failure.title }}</h3>
-      <p style="white-space:pre-line;">{{ instructive_failure.body }}</p>
+      <h3>{{ instructive_failure.title | math_inline }}</h3>
+      <div>{{ instructive_failure.body | math_md }}</div>
       {% if instructive_failure.witness %}
       <pre>Counterexample witness: {{ instructive_failure.witness }}</pre>
       {% endif %}
@@ -97,7 +111,7 @@
       <p style="color:var(--muted); font-family:system-ui,sans-serif; font-size:0.9rem;">
         Evaluated at {{ latest_reflection.evaluated_at }} · Open hardening backlog items: {{ latest_reflection.open_backlog_count }}
       </p>
-      <pre>{{ latest_reflection.excerpt }}</pre>
+      <div>{{ latest_reflection.excerpt | math_md }}</div>
     </div>
     {% endif %}
   </main>

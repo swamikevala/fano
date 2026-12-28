@@ -148,11 +148,22 @@ def morning() -> str:
 
     verified_count = sum(1 for i in insights if i.status in (InsightStatus.ATTESTED, InsightStatus.INCORPORATED))
     resonances = [f for f in findings if f.finding_type == "resonance_card"]
+    rank_order = {
+        InsightStatus.ATTESTED: 0,
+        InsightStatus.INCORPORATED: 1,
+        InsightStatus.INTERESTING: 2,
+        InsightStatus.EXTRACTED: 3,
+    }
+    emerging_insights = sorted(
+        [i for i in insights if i.status in rank_order],
+        key=lambda i: (rank_order.get(i.status, 9), -i.created_at.timestamp()),
+    )[:8]
 
     return render_template(
         "morning.html",
         project=project,
         story_cards=story_cards,
+        emerging_insights=emerging_insights,
         thread_count=len(threads),
         insight_count=len(insights),
         verified_count=verified_count,

@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Steer &amp; Converse — Fano v3</title>
+  {% include "_mathjax_head.html" %}
   <style>
     :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
     body { margin: 0; font-family: Georgia, serif; background: var(--bg); color: var(--text); line-height: 1.6; }
@@ -40,7 +41,8 @@
     <h2>Active Seeds &amp; Open Forks</h2>
     {% for s in seeds %}
     <div class="card">
-      <div><strong>[{{ s.type.value | upper }} · P{{ s.priority }}]</strong> {{ s.text }}</div>
+      <div style="margin-bottom:6px;"><strong>[{{ s.type.value | upper }} · P{{ s.priority }}]</strong></div>
+      {{ s.text | math_md }}
       <input id="note-{{ s.id }}" type="text" placeholder="Optional clarification if misunderstood (e.g. 'Focus on clock-free encounters, not integer step speeds')">
       <div style="margin-top:10px;">
         <button class="deepen" onclick="sendSteer('{{ project.id }}', '{{ s.id }}', 'deepen')">Deepen</button>
@@ -53,7 +55,8 @@
     <h2>Recent Insights Under Evaluation</h2>
     {% for ins in insights %}
     <div class="card">
-      <div><strong>[{{ ins.status.value | upper }}]</strong> {{ ins.text }}</div>
+      <div style="margin-bottom:6px;"><strong>[{{ ins.status.value | upper }}]</strong></div>
+      {{ ins.text | math_md }}
       <div style="margin-top:10px;">
         <button class="deepen" onclick="commentInsight('{{ ins.id }}', 'endorse')">Endorse &amp; Deepen</button>
         <button class="mis" onclick="commentInsight('{{ ins.id }}', 'reconsider')">Reconsider</button>

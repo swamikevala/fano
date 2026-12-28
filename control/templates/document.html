@@ -4,27 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Fano &mdash; Document Viewer</title>
-<script>
-MathJax = {
-  tex: {
-    inlineMath: [['$', '$']],
-    displayMath: [['$$', '$$']],
-    tags: 'ams'
-  },
-  chtml: {
-    scale: 1,
-    mtextInheritFont: true
-  },
-  startup: {
-    pageReady: function() {
-      return MathJax.startup.defaultPageReady().then(function() {
-        initApp();
-      });
-    }
-  }
-};
-</script>
-<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js" async></script>
+{% include "_mathjax_head.html" %}
 <style>
 /* ============================================================
    CSS Custom Properties (from dashboard.html design system)
@@ -806,7 +786,7 @@ mjx-container[display="true"] {
     <div class="doc-section-header">
       <div class="left">
         <span class="order-index">#{{ section.order_index + 1 }}</span>
-        <h3>{{ section.title }}</h3>
+        <h3>{{ section.title | math_inline }}</h3>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
         <span class="badge badge-{{ section.status.value | replace('_', '-') }}">{{ section.status.value }}</span>
@@ -836,7 +816,7 @@ mjx-container[display="true"] {
     </div>
 
     <div class="section-content">
-      {{ section.content | safe }}
+      {{ section.content | math_md }}
     </div>
   </article>
   {% endfor %}
@@ -881,7 +861,7 @@ mjx-container[display="true"] {
         <span class="badge badge-{{ ann.status.value | replace('_', '-') }}">{{ ann.status.value }}</span>
       </div>
       <div class="annotation-card-content">
-        {{ ann.content }}
+        {{ ann.content | math_md }}
       </div>
       <div class="annotation-card-footer">
         <span>Attempts: <span class="attempt-count">{{ ann.attempt_count }}</span></span>

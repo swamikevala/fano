@@ -1,0 +1,115 @@
+<!-- MathOverflow-style MathJax 3 (TeX -> CHTML) + Mermaid + Math Prose Dark-Mode Typography -->
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']],
+    processEscapes: true,
+    processEnvironments: true,
+    tags: 'ams',
+    packages: {'[+]': ['ams', 'noerrors', 'noundefined']}
+  },
+  options: {
+    skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml']
+  },
+  chtml: {
+    scale: 1.03,
+    mtextInheritFont: true
+  },
+  startup: {
+    pageReady: function() {
+      return MathJax.startup.defaultPageReady().then(function() {
+        if (typeof window.initApp === 'function') {
+          try { window.initApp(); } catch (e) { console.error(e); }
+        }
+      });
+    }
+  }
+};
+
+window.typesetMath = function(rootEl) {
+  if (window.MathJax && typeof MathJax.typesetPromise === 'function') {
+    var targets = rootEl ? [rootEl] : undefined;
+    MathJax.typesetPromise(targets).catch(function(err) {
+      console.warn('MathJax typeset warning:', err);
+    });
+  }
+};
+
+window.mathSafeTruncate = function(str, maxLen) {
+  if (!str) return '';
+  var s = String(str);
+  if (s.length <= maxLen) return s;
+  var re = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$)/g;
+  var m;
+  while ((m = re.exec(s)) !== null) {
+    var start = m.index, end = start + m[0].length;
+    if (start < maxLen && maxLen < end) {
+      if (end <= maxLen + 80) return s.slice(0, end) + (end < s.length ? '...' : '');
+      return s.slice(0, start).replace(/\s+$/, '') + '...';
+    }
+  }
+  return s.slice(0, maxLen).replace(/\s+$/, '') + '...';
+};
+
+window.formatMathInlineJs = function(str) {
+  if (!str) return '';
+  var d = document.createElement('div');
+  d.textContent = String(str);
+  var escaped = d.innerHTML;
+  escaped = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return escaped;
+};
+
+document.addEventListener('toggle', function(ev) {
+  if (ev.target && ev.target.tagName === 'DETAILS' && ev.target.open) {
+    window.typesetMath(ev.target);
+  }
+}, true);
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js" async></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js" defer onload="if(window.mermaid){mermaid.initialize({startOnLoad:true,theme:'dark'});}"></script>
+<style>
+  mjx-container { color: inherit !important; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+  mjx-container[display="true"] {
+    display: block !important;
+    margin: 14px 0 !important;
+    padding: 12px 16px;
+    background: rgba(16, 20, 29, 0.72);
+    border: 1px solid rgba(86, 199, 185, 0.22);
+    border-radius: 7px;
+    overflow-x: auto;
+  }
+  .math-prose p { margin: 0 0 12px 0; }
+  .math-prose p:last-child { margin-bottom: 0; }
+  .math-prose h1, .math-prose h2, .math-prose h3, .math-prose h4 { margin: 16px 0 8px 0; color: #f6f8fc; }
+  .math-prose ul, .math-prose ol { margin: 8px 0 12px 22px; padding: 0; }
+  .math-prose li { margin-bottom: 5px; }
+  .math-prose blockquote {
+    margin: 12px 0; padding: 8px 14px;
+    border-left: 3px solid #e4b860;
+    background: rgba(25, 32, 48, 0.55);
+    color: #d6deed;
+  }
+  .math-prose table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.92rem; }
+  .math-prose th, .math-prose td { border: 1px solid #283142; padding: 7px 11px; text-align: left; }
+  .math-prose th { background: #121620; color: #e4b860; }
+  .math-prose code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: rgba(16, 20, 29, 0.85);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.88em;
+    color: #e4b860;
+  }
+  .math-prose pre {
+    background: #10141d;
+    border: 1px solid #283142;
+    border-radius: 6px;
+    padding: 12px 14px;
+    overflow-x: auto;
+  }
+  .math-prose pre code { background: transparent; padding: 0; color: #cfd8e8; }
+  .proof-room-body { margin-top: 12px; font-size: 0.94rem; }
+</style>

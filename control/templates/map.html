@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Living Map — Fano v3</title>
+  {% include "_mathjax_head.html" %}
   <style>
     :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
@@ -59,6 +60,7 @@
       if (!j.ok) return;
       const svg = document.getElementById('graphSvg');
       const byId = Object.fromEntries(j.data.nodes.map(n => [n.id, n]));
+      GRAPH_NODES_BY_ID = byId;
       let html = '';
       for (const e of j.data.edges) {
         const s = byId[e.source_id], t = byId[e.target_id];
@@ -78,27 +80,34 @@
       }
       svg.innerHTML = html;
       document.getElementById('bridgesBox').innerHTML = j.data.bridges.length
-        ? j.data.bridges.map(b => `<div style="margin-bottom:8px;">• <strong>${b.motif}</strong>: ${b.left} ↔ ${b.right}</div>`).join('')
+        ? j.data.bridges.map(b => `<div style="margin-bottom:8px;">• <strong>${window.formatMathInlineJs(b.motif)}</strong>: ${window.formatMathInlineJs(b.left)} ↔ ${window.formatMathInlineJs(b.right)}</div>`).join('')
         : 'No 2-hop cross-domain motif bridges yet.';
+      window.typesetMath(document.getElementById('bridgesBox'));
     }
+    let GRAPH_NODES_BY_ID = {};
     async function inspectNode(nid) {
       const r = await fetch(`/api/research/ablation/${encodeURIComponent(nid)}?project_id=${encodeURIComponent(PROJECT_ID)}`);
       const j = await r.json();
       if (!j.ok) return;
       const f = j.data.fruitfulness, a = j.data.ablation;
-      document.getElementById('inspector').innerHTML = `
+      const nObj = GRAPH_NODES_BY_ID[nid];
+      const titleHtml = nObj ? `<div style="margin:6px 0 10px 0; color:#f6f8fc; line-height:1.5;">${window.formatMathInlineJs(nObj.title)}</div>` : '';
+      const inspEl = document.getElementById('inspector');
+      inspEl.innerHTML = `
         <div style="color:#e8ecf4"><strong>Node:</strong> <code>${nid}</code></div>
+        ${titleHtml}
         <div><strong>Fruitfulness Score:</strong> ${f.score.toFixed(3)}</div>
-        <div><strong>Verified Compression (C):</strong> ${f.compression.toFixed(3)}</div>
-        <div><strong>Cross-Domain Unification (U):</strong> ${f.unification.toFixed(3)}</div>
-        <div><strong>Disjoint Equivalence (I_eq):</strong> ${f.equivalence}</div>
-        <div><strong>Rigidity (R):</strong> ${f.rigidity.toFixed(2)} · <strong>Debt (D):</strong> ${f.debt.toFixed(1)}</div>
+        <div><strong>Verified Compression ($C$):</strong> ${f.compression.toFixed(3)}</div>
+        <div><strong>Cross-Domain Unification ($U$):</strong> ${f.unification.toFixed(3)}</div>
+        <div><strong>Disjoint Equivalence ($I_{\\text{eq}}$):</strong> ${f.equivalence}</div>
+        <div><strong>Rigidity ($R$):</strong> ${f.rigidity.toFixed(2)} · <strong>Debt ($D$):</strong> ${f.debt.toFixed(1)}</div>
         <div style="margin-top:12px; padding:10px; background:#11151e; border-radius:6px;">
           <strong>What breaks if removed?</strong><br>
           Verified theorems losing hard support: <strong>${a.impacted_verified_theorems.length}</strong><br>
           All impacted dependents: <strong>${a.all_impacted_nodes.length}</strong><br>
           Lost cross-domain bridges: <strong>${a.lost_cross_domain_bridges}</strong>
         </div>`;
+      window.typesetMath(inspEl);
     }
     loadGraph();
   </script>

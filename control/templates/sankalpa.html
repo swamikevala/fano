@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Set the Sankalpa — Fano v3</title>
+  {% include "_mathjax_head.html" %}
   <style>
     :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --rose: #e06c75; }
     * { box-sizing: border-box; }
@@ -77,7 +78,7 @@
           {% for s in seeds %}
           <div class="seed-row">
             <span class="pill">{{ s.type.value }} · P{{ s.priority }}</span>
-            {{ s.text[:220] }}{% if s.text|length > 220 %}...{% endif %}
+            {{ s.text | math_truncate(240) | math_inline }}
           </div>
           {% endfor %}
         </div>

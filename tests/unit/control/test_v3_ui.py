@@ -104,6 +104,15 @@ def test_five_screens_render_with_visible_docs_link_and_graph_apis(ui_env) -> No
         html = resp.get_data(as_text=True)
         assert marker in html
         assert 'href="/docs"' in html  # Visible Guide & Docs link on every screen!
+        assert "mathjax@3/es5/tex-chtml.js" in html  # MathOverflow-style MathJax 3 loaded everywhere!
+
+    from control.math_render import math_truncate, render_math_markdown
+    rendered = str(render_math_markdown("For $0 < x < y$, verify $N_{\\text{bal}}(2m) = r_2(m)\\,r_6(m)$."))
+    assert "N_{\\text{bal}}(2m) = r_2(m)\\,r_6(m)" in rendered
+    assert "0 &lt; x &lt; y" in rendered
+    assert "<em>" not in rendered
+    trunc = math_truncate("Prefix text before formula $\\Phi_n(Q,R) = X^n + Y^n + Z^n$ and trailing words", 35)
+    assert trunc.count("$") in (0, 2)
 
     # Graph, ablation, touchstone, and preflight endpoints
     g_resp = client.get("/api/research/graph?project_id=fano-mathematics")

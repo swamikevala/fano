@@ -74,6 +74,12 @@ def create_app(
     app.config["event_bus"] = event_bus
     app.config["app_config"] = config
 
+    # Register MathOverflow-grade MathJax + Markdown Jinja2 filters
+    from control.math_render import math_truncate, render_math_inline, render_math_markdown
+    app.jinja_env.filters["math_md"] = render_math_markdown
+    app.jinja_env.filters["math_inline"] = render_math_inline
+    app.jinja_env.filters["math_truncate"] = math_truncate
+
     # Import blueprints here (after module fully loads) to avoid circular deps
     from control.blueprints import (
         annotations_bp,

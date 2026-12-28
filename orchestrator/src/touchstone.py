@@ -78,7 +78,7 @@ def verify_triadic_fermat_carry_prime_depth(
                 if phi_factors.get(ell, 0) != mult:
                     return False, f"Prime depth mismatch at l={ell}, p={p} on {(x, y, z)}"
             checked += 1
-    return True, f"Verified exact prime-depth preservation across {checked} zero-sum triad carries."
+    return True, f"Verified exact prime-depth preservation of $\\Phi_p = (X^p+Y^p+Z^p)/p$ across {checked} zero-sum triad carries."
 
 
 def verify_triadic_discriminant_cubic_law(
@@ -95,7 +95,7 @@ def verify_triadic_discriminant_cubic_law(
             return False, f"Cubic discriminant identity failed on {(x, y, z)}"
         if math.gcd(abs(p_quad), abs(d_mult)) != 1:
             return False, f"Prime separation gcd(P, D)=1 failed on {(x, y, z)}"
-    return True, f"Verified additive-multiplicative discriminant identity V^2 + 27 D^2 = 4 P^3 on {len(triads)} triads."
+    return True, f"Verified additive-multiplicative discriminant identity $V^2 + 27D^2 = 4P^3$ ($\\gcd(P,D)=1$) on {len(triads)} triads."
 
 
 def verify_balanced_gaussian_representation_counts(max_m: int = 4) -> tuple[bool, str]:
@@ -156,7 +156,7 @@ def verify_balanced_gaussian_representation_counts(max_m: int = 4) -> tuple[bool
         )
         if r2_vec[m] != mult_formula:
             return False, f"Jacobi Gaussian sum-of-squares identity failed at m={m}: {r2_vec[m]} != {mult_formula}"
-    return True, f"Verified balanced integral cube N_bal(2m) = r_2(m) r_6(m) and Jacobi chi_4 law for m=1..{cap}."
+    return True, f"Verified balanced integral cube $N_{{\\text{{bal}}}}(2m) = r_2(m)\\,r_6(m)$ and Jacobi $\\chi_4$ law for $m=1..{cap}$."
 
 
 # Held-out primitive zero-sum triads (X + Y + Z = 0) for look-elsewhere addition<->multiplication invariant checks

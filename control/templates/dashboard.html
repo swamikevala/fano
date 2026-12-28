@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Fano Research Dashboard</title>
+{% include "_mathjax_head.html" %}
 <style>
 /* ============================================================
    CSS Custom Properties
@@ -1441,6 +1442,9 @@ function esc(str) {
 
 function truncate(str, max) {
   if (!str) return '';
+  if (typeof window.mathSafeTruncate === 'function') {
+    return window.mathSafeTruncate(str, max);
+  }
   return str.length > max ? str.substring(0, max) + '...' : str;
 }
 
@@ -1556,6 +1560,9 @@ function renderAll() {
   renderEventLog();
   renderSidebarCounts();
   renderOverviewBadge();
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(document.body);
+  }
 }
 
 /* ================================================================
@@ -1634,6 +1641,9 @@ function renderActivityFeed() {
       '<div class="activity-time">' + formatRelative(evt.timestamp) + '</div>' +
       '</div>';
   }).join('');
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(el);
+  }
 }
 
 /* ================================================================
@@ -1663,7 +1673,7 @@ function renderSeedsTable() {
     }
     return '<tr>' +
       '<td class="id-cell">' + esc(shortId(seed.id)) + '</td>' +
-      '<td>' + esc(truncate(seed.text, 80)) + '</td>' +
+      '<td>' + window.formatMathInlineJs(truncate(seed.text, 100)) + '</td>' +
       '<td><span class="badge badge-' + esc(seed.type || 'conjecture') + '">' + esc(seed.type || 'conjecture') + '</span></td>' +
       '<td><div class="priority-bar">' + segments + '</div></td>' +
       '<td>' + lineage + '</td>' +
@@ -1742,7 +1752,7 @@ function renderInsightsGrid() {
       '<span class="id-cell">' + esc(shortId(insight.id)) + '</span>' +
       '<span class="badge badge-' + esc(statusCss(insight.status)) + '">' + esc(insight.status) + '</span>' +
       '</div>' +
-      '<div class="insight-text">' + esc(insight.text) + '</div>' +
+      '<div class="insight-text">' + window.formatMathInlineJs(insight.text) + '</div>' +
       '<div class="insight-meta">' +
       '<span class="badge badge-' + esc(insight.confidence || 'medium') + '">' + esc(insight.confidence || 'medium') + '</span>' +
       tagsHtml +
@@ -1754,6 +1764,9 @@ function renderInsightsGrid() {
       '</div>' +
       '</div>';
   }).join('');
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(el);
+  }
 }
 
 /* ================================================================
@@ -1798,7 +1811,7 @@ function renderDocumentCards() {
       '</div>' +
       '<span class="badge badge-' + statusClass + '">' + esc(sec.status) + '</span>' +
       '</div>' +
-      '<div class="doc-section-body">' + esc(truncate(sec.content, 250)) + '</div>' +
+      '<div class="doc-section-body">' + window.formatMathInlineJs(truncate(sec.content, 260)) + '</div>' +
       '<div class="doc-section-meta">' +
       '<span class="meta-item"><strong>Reviews:</strong> ' + (sec.review_count || 0) + '</span>' +
       (sec.source_insight_id ? '<span class="meta-item"><strong>Source:</strong> ' + esc(shortId(sec.source_insight_id)) + '</span>' : '') +
@@ -1806,6 +1819,9 @@ function renderDocumentCards() {
       (conceptTags ? '<div class="concept-tags">' + conceptTags + '</div>' : '') +
       '</div>';
   }).join('');
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(el);
+  }
 }
 
 /* ================================================================
@@ -1902,7 +1918,7 @@ function renderFindingsCards() {
       '<div class="conf-dots">' + dots + '</div>' +
       '<span class="conf-value">' + conf.toFixed(2) + '</span>' +
       '</div></div>' +
-      '<div class="finding-text">' + esc(f.summary) + '</div>' +
+      '<div class="finding-text">' + window.formatMathInlineJs(f.summary) + '</div>' +
       '<div style="font-size: 11px; color: var(--text-muted);">' +
       (f.related_insight_id ? 'Related: ' + esc(shortId(f.related_insight_id)) : '') +
       (f.domain ? ' \u00b7 Domain: ' + esc(f.domain) : '') +
@@ -1961,6 +1977,9 @@ function renderEventLog() {
       '<span class="event-payload">' + esc(truncate(payload, 120)) + '</span>' +
       '</div>';
   }).join('');
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(el);
+  }
 }
 
 /* ================================================================
