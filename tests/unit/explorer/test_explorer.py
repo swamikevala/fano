@@ -1196,3 +1196,78 @@ async def test_duplicate_json_keys_and_mixed_case_variables_refuse_both_promotio
     )
     assert await panel.attest_verified_insight(ins.id, v_direct) is False
     assert await store.list_events(topic="explorer.insight.attested") == []
+
+
+async def test_attest_verified_insight_persists_genuine_counterexample_and_review_rejects_stale_counterexample(
+    store: StateStore, mock_llm: AsyncMock,
+) -> None:
+    """FANO-009B Attempt 1 Findings 1 & 2 regressions: explicit counterexample records DISPUTED; review rechecks digest."""
+    import json as _json
+    from explorer.src.review import ReviewPanel
+    from llm.src.consensus.engine import ConsensusEngine
+    from shared.models import ConsensusConfig
+    from shared.verification import verify_structured_insight
+
+    bus = EventBus(store)
+    seed = make_seed()
+    await store.create_seed(seed)
+    thread = make_thread(seed.id)
+    await store.create_thread(thread)
+
+    for bad_first_line, expected_violation in (([0, 1, 2], "point_pair_incidence"), ([False, 1, 3], "unknown_point_in_line")):
+        bad_payload = _json.dumps({
+            "kind": "fano_incidence",
+            "proposition": "fano_plane_pg22",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [bad_first_line, [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+        })
+        fresh_ins = make_insight(thread.id, text=bad_payload, status=InsightStatus.INTERESTING)
+        await store.create_insight(fresh_ins)
+        ce_ver = verify_structured_insight(fresh_ins)
+        assert ce_ver is not None
+
+        panel_direct = ReviewPanel(mock_consensus, store, bus)
+        promoted = await panel_direct.attest_verified_insight(fresh_ins.id, ce_ver)
+        assert promoted is False
+        reloaded = await store.get_insight(fresh_ins.id)
+        assert reloaded is not None and reloaded.status == InsightStatus.DISPUTED
+        assert reloaded.review_record["verification"]["witness"]["violation"] == expected_violation
+
+    assert len(await store.list_events(topic="explorer.insight.disputed")) == 2
+    assert await store.list_events(topic="explorer.insight.attested") == []
+
+    # Finding 2: If store holds a corrected statement when review reloads inside tx, stale counterexample is NOT applied!
+    defective_input = make_insight(
+        thread.id,
+        text=_json.dumps({
+            "kind": "fano_incidence",
+            "proposition": "fano_plane_pg22",
+            "points": [0, 1, 2, 3, 4, 5, 6],
+            "lines": [[0, 1, 2], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+        }),
+    )
+    await store.create_insight(defective_input)
+    corrected_text = _json.dumps({
+        "kind": "fano_incidence",
+        "proposition": "fano_plane_pg22",
+        "points": [0, 1, 2, 3, 4, 5, 6],
+        "lines": [[0, 1, 3], [1, 2, 4], [2, 3, 5], [3, 4, 6], [4, 5, 0], [5, 6, 1], [6, 0, 2]],
+    })
+    await store.update_insight(defective_input.id, text=corrected_text)
+
+    mock_llm.send = AsyncMock(side_effect=lambda backend, prompt, **kw: LLMResponse(
+        success=True,
+        text='```json\n{"verdict": "accept", "scores": {"rigor": 10, "depth": 10}, "reasoning": "Agree."}\n```',
+        backend=backend,
+        model=f"{backend}-synthetic",
+        token_usage=TokenUsage(prompt_tokens=5, completion_tokens=5, total_tokens=10, estimated_cost_usd=0.0),
+        error=None,
+    ))
+    real_consensus = ConsensusEngine(
+        mock_llm,
+        ConsensusConfig(backends=["gemini", "claude"], max_rounds=1, min_valid_responses=2, max_retries_per_backend=0),
+    )
+    panel = ReviewPanel(real_consensus, store, bus)
+    st_after = await panel.review(defective_input, SAMPLE_PROJECT)
+    assert st_after != InsightStatus.DISPUTED
+

@@ -28,6 +28,7 @@ from shared.verification import (
     VerificationOutcome,
     VerificationRecord,
     is_valid_attestation_record,
+    is_valid_counterexample_record,
     statement_digest,
     verify_structured_insight,
 )
@@ -180,11 +181,16 @@ class ReviewPanel:
             current = persisted if isinstance(persisted, Insight) else insight
             current_digest = statement_digest(current.text)
 
+            if current_digest != assessed_digest and self._verifier is verify_structured_insight:
+                verification = verify_structured_insight(current)
+            elif current_digest != assessed_digest:
+                verification = None
+
             review_record: dict = {
                 **assessment,
                 "assessment": assessment,
             }
-            if verification is not None:
+            if verification is not None and verification.statement_digest == current_digest:
                 review_record["verification"] = verification.to_dict()
 
             if result.verdict == Verdict.REJECT:
@@ -195,7 +201,11 @@ class ReviewPanel:
                 blessed_at = None
             elif (
                 verification is not None
-                and verification.outcome == VerificationOutcome.COUNTEREXAMPLE
+                and is_valid_counterexample_record(
+                    verification,
+                    insight_id=current.id,
+                    statement_text=current.text,
+                )
             ):
                 status = InsightStatus.DISPUTED
                 blessed_at = None
@@ -250,9 +260,12 @@ class ReviewPanel:
         insight_id: str,
         verification: VerificationRecord,
     ) -> bool:
-        """Promote an insight to ATTESTED iff verification confirms its current text."""
+        """Promote an insight to ATTESTED iff verification confirms its current text;
+        persist DISPUTED + witness + disputed event if verification is a valid COUNTEREXAMPLE.
+        """
         now = datetime.now(timezone.utc)
         promoted = False
+        disputed = False
         current_digest = ""
 
         async with self._store.transaction():
@@ -261,22 +274,50 @@ class ReviewPanel:
                 raise StoreError(f"Insight not found: {insight_id}")
 
             current_digest = statement_digest(persisted.text)
-            if not is_valid_attestation_record(
+            if is_valid_counterexample_record(
                 verification,
                 insight_id=persisted.id,
                 statement_text=persisted.text,
             ):
+                existing_record = dict(persisted.review_record) if isinstance(persisted.review_record, dict) else {}
+                existing_record["verification"] = verification.to_dict()
+                await self._store.update_insight(
+                    persisted.id,
+                    status=InsightStatus.DISPUTED,
+                    blessed_at=None,
+                    review_record=existing_record,
+                )
+                disputed = True
+            elif is_valid_attestation_record(
+                verification,
+                insight_id=persisted.id,
+                statement_text=persisted.text,
+            ):
+                existing_record = dict(persisted.review_record) if isinstance(persisted.review_record, dict) else {}
+                existing_record["verification"] = verification.to_dict()
+                await self._store.update_insight(
+                    persisted.id,
+                    status=InsightStatus.ATTESTED,
+                    blessed_at=now,
+                    review_record=existing_record,
+                )
+                promoted = True
+            else:
                 return False
 
-            existing_record = dict(persisted.review_record) if isinstance(persisted.review_record, dict) else {}
-            existing_record["verification"] = verification.to_dict()
-            await self._store.update_insight(
-                persisted.id,
-                status=InsightStatus.ATTESTED,
-                blessed_at=now,
-                review_record=existing_record,
-            )
-            promoted = True
+        if disputed:
+            await self._bus.publish(Event(
+                topic="explorer.insight.disputed",
+                timestamp=now,
+                source="explorer.review_panel",
+                payload={
+                    "insight_id": insight_id,
+                    "verdict": Verdict.REJECT.value,
+                    "statement_digest": current_digest,
+                },
+                correlation_id=str(uuid.uuid4()),
+            ))
+            return False
 
         if promoted:
             await self._bus.publish(Event(

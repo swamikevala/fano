@@ -709,6 +709,41 @@ def is_valid_attestation_record(
     return True
 
 
+def is_valid_counterexample_record(
+    verification: VerificationRecord,
+    *,
+    insight_id: str,
+    statement_text: str,
+) -> bool:
+    """True iff verification is a checked COUNTEREXAMPLE bound to insight_id and current statement_text."""
+    curr_digest = statement_digest(statement_text)
+    if not (
+        verification.outcome == VerificationOutcome.COUNTEREXAMPLE
+        and verification.evidence.kind == EvidenceKind.COUNTEREXAMPLE_WITNESS
+        and isinstance(verification.witness, dict)
+        and bool(verification.witness)
+        and verification.evidence.source_insight_id == insight_id
+        and verification.statement_digest == curr_digest
+        and verification.evidence.statement_digest == curr_digest
+    ):
+        return False
+
+    _, embedded_spec, parse_err = _parse_embedded_spec(statement_text)
+    if parse_err is not None:
+        return False
+    if embedded_spec is not None and embedded_spec.get("kind") == "fano_incidence":
+        embedded_check = verify_fano_incidence(
+            embedded_spec.get("points"),  # type: ignore[arg-type]
+            embedded_spec.get("lines"),   # type: ignore[arg-type]
+            source_insight_id=insight_id,
+            statement_text=statement_text,
+        )
+        if embedded_check.outcome != VerificationOutcome.COUNTEREXAMPLE:
+            return False
+
+    return True
+
+
 def is_insight_verified_for_current_statement(insight: Insight) -> bool:
     """True iff insight is ATTESTED with CONFIRMED non-informal evidence matching insight.text."""
     if insight.status != InsightStatus.ATTESTED:
