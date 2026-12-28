@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from shared.config import Config
-from shared.errors import ConsensusError
+from shared.errors import ConsensusError, LLMError
 from shared.events import EventBus
 from shared.models import (
     Confidence,
@@ -579,6 +579,58 @@ class TestEventSubscriptions:
 # ═══════════════════════════════════════════════════════════════
 
 class TestExplorationLoop:
+
+    async def test_transient_exchange_failure_resumes_same_thread(
+        self, store, event_bus, mock_llm, mock_consensus, config,
+    ):
+        from explorer.src.engine import ExplorerEngine
+
+        seed = make_seed()
+        await store.create_seed(seed)
+        engine = ExplorerEngine(store, event_bus, mock_llm, mock_consensus, config)
+        mock_llm.send.side_effect = [
+            make_llm_response("First exchange"),
+            LLMError("CLI claude failed", backend="claude", is_transient=True),
+        ]
+        await engine.run_one_cycle()
+
+        thread, = await store.list_threads(seed.project_id)
+        assert thread.last_completed_sequence == 1
+        assert (await store.get_seed(seed.id)).exploration_count == 0
+        mock_llm.send.side_effect = None
+        await engine.run_one_cycle()
+        resumed, = await store.list_threads(seed.project_id)
+        assert resumed.id == thread.id
+        assert resumed.last_completed_sequence == config.get("explorer.min_exchanges_for_chunk")
+        assert (await store.get_seed(seed.id)).exploration_count == 1
+
+    async def test_permanent_exchange_failure_propagates(
+        self, store, event_bus, mock_llm, mock_consensus, config,
+    ):
+        from explorer.src.engine import ExplorerEngine
+
+        await store.create_seed(make_seed())
+        engine = ExplorerEngine(store, event_bus, mock_llm, mock_consensus, config)
+        mock_llm.send.side_effect = LLMError("invalid model", backend="gemini", is_transient=False)
+        with pytest.raises(LLMError, match="invalid model"):
+            await engine.run_one_cycle()
+
+    async def test_ladder_persists_child_seed(
+        self, store, event_bus, mock_llm, mock_consensus, config, monkeypatch,
+    ):
+        from explorer.src.engine import ExplorerEngine
+
+        monkeypatch.delenv("FANO_OFFLINE_TEST", raising=False)
+        seed = make_seed()
+        await store.create_seed(seed)
+        engine = ExplorerEngine(store, event_bus, mock_llm, mock_consensus, config)
+        insight = make_insight(_gen_id(), status=InsightStatus.ATTESTED)
+        mock_llm.send.return_value = make_llm_response("Does this property hold for every triangle?")
+        await engine._maybe_spawn_ladder_seed(seed, [(insight, insight.status)], SAMPLE_PROJECT)
+        seeds = await store.list_seeds(seed.project_id)
+        child, = [s for s in seeds if s.parent_seed_id == seed.id]
+        assert child.id and child.id != seed.id
+        assert child.text == mock_llm.send.return_value.text
 
     async def test_exploration_loop_integration(
         self, store: StateStore, event_bus: EventBus, mock_llm: AsyncMock,

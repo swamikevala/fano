@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 from shared.config import Config
+from shared.errors import LLMError
 from shared.logging import get_logger
 from shared.models import (
     ConsensusEngineInterface,
@@ -132,7 +133,16 @@ class ExplorerEngine(ModuleInterface):
 
         # 3. Run exchanges until chunk ready
         while not await self._thread_mgr.is_chunk_ready(thread):
-            await self._thread_mgr.run_exchange(thread, project)
+            try:
+                await self._thread_mgr.run_exchange(thread, project)
+            except LLMError as exc:
+                if not exc.is_transient:
+                    raise
+                log.warning(
+                    "explorer.exchange.deferred", project_id=project.id,
+                    thread_id=thread.id, backend=exc.backend, error=str(exc),
+                )
+                return
             thread = await self._store.get_thread(thread.id)
 
         # 4. Extract insights (or drain backlog of unreviewed EXTRACTED insights first)
@@ -176,7 +186,7 @@ class ExplorerEngine(ModuleInterface):
     ) -> None:
         """Climb the mathematical ladder by spawning at most one focused child seed per parent (depth <= 3)."""
         import os
-        from shared.models import Confidence, Seed, SeedType, content_hash
+        from shared.models import Confidence, Seed, SeedType, content_hash, generate_id
         if os.environ.get("FANO_OFFLINE_TEST") == "1":
             return
         try:
