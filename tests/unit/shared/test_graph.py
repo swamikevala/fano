@@ -438,6 +438,27 @@ async def test_fruitfulness_component_isolation_and_anti_bloat_ranking(graph_env
     with pytest.raises(ValueError):
         numerical_surprise_bits(2 ** -10, -1)
 
+    # Synthetic vertex namespace collision & parallel typed-edge regressions
+    for tricky_id in ("__SUPER_SRC__", "__LIN__:seed_l1"):
+        await kg.upsert_node(GraphNode(id=tricky_id, project_id="pf", kind=NodeKind.DEFINITION, title=tricky_id, verified=True))
+        assert kg.compute_fruitfulness("pf", tricky_id).equivalence == 0
+
+    await kg.upsert_node(GraphNode(id="par_m", project_id="pf", kind=NodeKind.DEFINITION, title="Parallel M", verified=True))
+    await kg.upsert_node(GraphNode(id="par_d", project_id="pf", kind=NodeKind.DEFINITION, title="Parallel D", verified=True))
+    await kg.upsert_edge(GraphEdge(project_id="pf", source_id="par_m", target_id="seed_l1", kind=EdgeKind.HARD_DEPENDENCY))
+    await kg.upsert_edge(GraphEdge(project_id="pf", source_id="par_m", target_id="seed_l2", kind=EdgeKind.VERIFIED_EVIDENCE))
+    await kg.upsert_edge(GraphEdge(project_id="pf", source_id="par_d", target_id="par_m", kind=EdgeKind.HARD_DEPENDENCY))
+    await kg.upsert_edge(GraphEdge(project_id="pf", source_id="par_d", target_id="par_m", kind=EdgeKind.VERIFIED_EVIDENCE))
+    assert kg.compute_fruitfulness("pf", "par_d").equivalence == 2
+
+    # Decimal exact 0-gain boundary (2.2 - 2.0 - 0.2 == 0.0) & non-finite baseline_cost rejection
+    with pytest.raises(StoreError):
+        await kg.upsert_node(GraphNode(id="inf_base", project_id="pf", kind=NodeKind.THEOREM, title="Inf", verified=True, cost=1.0, baseline_cost=float("inf")))
+    await kg.upsert_node(GraphNode(id="dec_thm", project_id="pf", kind=NodeKind.THEOREM, title="Decimal Thm", verified=True, cost=2.0, baseline_cost=2.2))
+    await kg.upsert_node(GraphNode(id="dec_def", project_id="pf", kind=NodeKind.DEFINITION, title="Decimal Def", verified=True, cost=0.2))
+    await kg.upsert_edge(GraphEdge(project_id="pf", source_id="dec_thm", target_id="dec_def", kind=EdgeKind.HARD_DEPENDENCY))
+    assert kg.compute_fruitfulness("pf", "dec_def").compression == 0.0
+
 
 # ── 4. BREAKERS ──────────────────────────────────────────────────────────────
 

@@ -382,8 +382,15 @@ class KnowledgeGraph:
             raise StoreError("GraphNode requires nonblank project_id and id")
         if not _is_nonblank_str(node.title):
             raise StoreError("GraphNode requires nonblank title")
-        if node.cost < 0 or not math.isfinite(node.cost):
+        if node.cost < 0 or not math.isfinite(node.cost) or isinstance(node.cost, bool):
             raise StoreError("GraphNode cost must be finite and non-negative")
+        if node.baseline_cost is not None and (
+            isinstance(node.baseline_cost, bool)
+            or not isinstance(node.baseline_cost, (int, float))
+            or not math.isfinite(float(node.baseline_cost))
+            or float(node.baseline_cost) < 0.0
+        ):
+            raise StoreError("GraphNode baseline_cost must be finite and non-negative when provided")
         if type(node.created_seq) is bool or not isinstance(node.created_seq, int) or node.created_seq < 0:
             raise StoreError("GraphNode created_seq must be a non-negative integer")
         for ts_field in (node.created_at, node.updated_at):
@@ -754,14 +761,15 @@ class KnowledgeGraph:
             return 0
 
         # Build forward DAG edges strictly across verified nodes along SUPPORT_DEPENDENCY_KINDS
-        fwd: dict[str, set[str]] = {nid: set() for nid, n in proj_nodes.items() if n.verified}
+        # preserving distinct typed support edges between the same endpoints!
+        fwd: dict[str, list[str]] = {nid: [] for nid, n in proj_nodes.items() if n.verified}
         for nid, n in proj_nodes.items():
             if not n.verified:
                 continue
             for e in self.get_outgoing_edges(project_id, nid, SUPPORT_DEPENDENCY_KINDS):
                 tgt = proj_nodes.get(e.target_id)
                 if tgt is not None and tgt.verified and e.target_id != nid:
-                    fwd[e.target_id].add(e.source_id)
+                    fwd[e.target_id].append(e.source_id)
 
         # Group verified origin SEED / AXIOM nodes by distinct lineage_root_id (or own id)
         origins_by_lineage: dict[str, list[str]] = {}
@@ -775,31 +783,31 @@ class KnowledgeGraph:
         if not origins_by_lineage:
             return 0
 
-        # Edge-disjoint unit-capacity residual network from SUPER_SRC to node_id
-        SRC = "__SUPER_SRC__"
-        SNK = node_id
-        cap: dict[str, dict[str, int]] = {}
+        # Tuple-tagged vertex namespace prevents collisions with arbitrary string GraphNode IDs
+        SRC: tuple[str, ...] = ("SRC",)
+        SNK: tuple[str, ...] = ("NODE", node_id)
+        cap: dict[tuple[str, ...], dict[tuple[str, ...], int]] = {}
 
-        def _add_edge(u: str, v: str, c: int = 1) -> None:
+        def _add_edge(u: tuple[str, ...], v: tuple[str, ...], c: int = 1) -> None:
             cap.setdefault(u, {})[v] = cap.get(u, {}).get(v, 0) + c
             cap.setdefault(v, {}).setdefault(u, 0)
 
         for lin, origin_ids in origins_by_lineage.items():
-            lin_node = f"__LIN__:{lin}"
+            lin_node: tuple[str, ...] = ("LIN", lin)
             _add_edge(SRC, lin_node, 1)
             for oid in origin_ids:
-                _add_edge(lin_node, oid, 1)
+                _add_edge(lin_node, ("NODE", oid), 1)
 
         for nid, n in proj_nodes.items():
             if not n.verified:
                 continue
-            for nxt in sorted(fwd.get(nid, ())):
-                _add_edge(nid, nxt, 1)
+            for nxt in fwd.get(nid, ()):
+                _add_edge(("NODE", nid), ("NODE", nxt), 1)
 
         flow = 0
         while True:
-            parent: dict[str, str | None] = {SRC: None}
-            q: deque[str] = deque([SRC])
+            parent: dict[tuple[str, ...], tuple[str, ...] | None] = {SRC: None}
+            q: deque[tuple[str, ...]] = deque([SRC])
             while q and SNK not in parent:
                 u = q.popleft()
                 for v, rem in cap.get(u, {}).items():
@@ -845,13 +853,17 @@ class KnowledgeGraph:
             key=lambda t: t.id,
         )
 
-        # 1. Compression net of definition cost (signed aggregate target delta before floor)
-        gross_savings = sum(
-            (t.baseline_cost if t.baseline_cost is not None else t.cost) - t.cost
-            for t in pre_existing_targets
+        # 1. Compression net of definition cost (Decimal-exact signed aggregate delta before floor)
+        gross_savings_dec = sum(
+            (
+                Decimal(str(t.baseline_cost if t.baseline_cost is not None else t.cost))
+                - Decimal(str(t.cost))
+                for t in pre_existing_targets
+            ),
+            start=Decimal("0"),
         )
-        net_savings = max(0.0, gross_savings - node.cost)
-        compression = math.log2(1.0 + net_savings)
+        net_savings_dec = max(Decimal("0"), gross_savings_dec - Decimal(str(node.cost)))
+        compression = math.log2(1.0 + float(net_savings_dec))
 
         # 2. Cross-domain Unification: exp(Shannon entropy H) across verified target domains
         target_domains = [t.domain for t in pre_existing_targets if _is_nonblank_str(t.domain)]
@@ -905,17 +917,22 @@ class KnowledgeGraph:
             1 for nid in spawned_descendants
             if not proj_nodes[nid].verified
         )
+        _PRODUCTIVE_DOWNSTREAM_KINDS = (NodeKind.THEOREM, NodeKind.OBSTRUCTION, NodeKind.EXPERIMENT)
         unused_child_defs = sum(
             1 for nid in spawned_descendants
             if proj_nodes[nid].kind == NodeKind.DEFINITION
             and not any(
-                proj_nodes[d].kind == NodeKind.THEOREM and proj_nodes[d].verified
+                proj_nodes[d].kind in _PRODUCTIVE_DOWNSTREAM_KINDS and proj_nodes[d].verified
                 for d in self.ripple_invalidation(project_id, nid)
             )
         )
+        own_has_verified_use = any(
+            proj_nodes[d].kind in _PRODUCTIVE_DOWNSTREAM_KINDS and proj_nodes[d].verified
+            for d in self.ripple_invalidation(project_id, node_id)
+        )
         own_unused_def = (
             1.0
-            if node.kind == NodeKind.DEFINITION and len(all_verified_theorems) == 0
+            if node.kind == NodeKind.DEFINITION and not own_has_verified_use
             else 0.0
         )
         debt = float(unverified_desc + unused_child_defs) + own_unused_def
@@ -1024,12 +1041,13 @@ class KnowledgeGraph:
 
         # 1. BAROQUE_FREEZE: >=3 consecutive DEFINITION nodes with 0 verified downstream theorems.
         # An intermediate definition with >=1 verified downstream theorem resets the streak.
+        _PRODUCTIVE_DOWNSTREAM_KINDS = (NodeKind.THEOREM, NodeKind.OBSTRUCTION, NodeKind.EXPERIMENT)
         consecutive_unused_defs = 0
         for n in lineage_nodes:
             if n.kind != NodeKind.DEFINITION:
                 continue
             has_verified_use = any(
-                proj_nodes[d].kind == NodeKind.THEOREM and proj_nodes[d].verified
+                proj_nodes[d].kind in _PRODUCTIVE_DOWNSTREAM_KINDS and proj_nodes[d].verified
                 for d in self.ripple_invalidation(project_id, n.id)
             )
             if has_verified_use:
