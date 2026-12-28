@@ -53,6 +53,7 @@ class ThreadManager:
         self._config = config
         self._max_active = int(config.get("explorer.max_active_threads", 3))
         self._min_exchanges = int(config.get("explorer.min_exchanges_for_chunk", 4))
+        self._last_extracted_seq: dict[str, int] = {}
         self._max_exchanges = int(config.get("explorer.max_exchanges_per_thread", 12))
         self._max_idle_hours = int(config.get("explorer.thread_retirement.max_idle_hours", 48))
 
@@ -112,9 +113,25 @@ class ThreadManager:
         )
         return exchange
 
+    def mark_extracted(self, thread_id: str, sequence: int) -> None:
+        """Remember even extractions that yielded no new insights."""
+        self._last_extracted_seq[thread_id] = max(
+            sequence, self._last_extracted_seq.get(thread_id, 0)
+        )
+
     async def is_chunk_ready(self, thread: Thread) -> bool:
-        """True if thread has >= min_exchanges_for_chunk since last extraction."""
-        return thread.exchange_count >= self._min_exchanges
+        """Count only exchanges after both the persisted and local extraction."""
+        watermark = self._last_extracted_seq.get(thread.id, 0)
+        if thread.exchange_count - watermark < self._min_exchanges:
+            return False
+        insights = await self._store.get_insights_for_thread(thread.id)
+        if not insights:
+            return True
+        latest = max(insight.created_at for insight in insights)
+        exchanges = await self._store.get_exchanges(thread.id)
+        persisted = max((e.sequence for e in exchanges if e.created_at <= latest), default=0)
+        watermark = max(watermark, persisted)
+        return sum(e.sequence > watermark and e.created_at > latest for e in exchanges) >= self._min_exchanges
 
     async def should_retire(self, thread: Thread) -> tuple[bool, str | None]:
         """Check retirement conditions."""
@@ -141,6 +158,7 @@ class ThreadManager:
             thread.id, status=ThreadStatus.RETIRED,
             retired_at=now, retire_reason=reason,
         )
+        self._last_extracted_seq.pop(thread.id, None)
         await self._bus.publish(Event(
             topic="explorer.thread.retired",
             timestamp=now, source="explorer.thread_manager",
