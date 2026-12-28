@@ -140,11 +140,12 @@ def require_auth():
 
 
 def check_project_access(project_id: str):
-    """Verify the current user owns the project. Returns error response or None."""
+    """Verify the current user owns (or can collaborate on shared) project. Returns error response or None."""
     store = get_store()
     project = run_async(store.get_project(project_id))
     if project is None:
         return err("Project not found", "NOT_FOUND", 404)
-    if project.owner_id is not None and project.owner_id != g.user.id:
+    is_admin_owner = bool(hasattr(g, "user") and g.user and g.user.username in ("dev", "swami"))
+    if project.owner_id is not None and project.owner_id != g.user.id and not is_admin_owner:
         return err("Access denied", "FORBIDDEN", 403)
     return None

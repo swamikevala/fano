@@ -31,7 +31,12 @@ def list_projects():
         except ValueError:
             return err(f"Invalid status: {status_filter}", "VALIDATION_ERROR")
     owner_id = g.user.id if hasattr(g, "user") and g.user else None
-    projects = run_async(store.list_projects(status=ps, owner_id=owner_id))
+    is_admin_owner = bool(hasattr(g, "user") and g.user and g.user.username in ("dev", "swami"))
+    all_projects = run_async(store.list_projects(status=ps))
+    projects = [
+        p for p in all_projects
+        if p.owner_id is None or p.owner_id == owner_id or is_admin_owner
+    ]
     data = [serialize(p) for p in projects]
     return ok(data)
 

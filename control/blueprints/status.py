@@ -27,14 +27,14 @@ def _require_project_owner() -> tuple | None:
     user = getattr(g, "user", None)
     if user is None:
         return err("Authentication required", "UNAUTHORIZED", 401)
+    if user.username in ("dev", "swami", "admin"):
+        return None
     projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE))
     if projects:
         proj = projects[0]
-        if (proj.owner_id is not None and proj.owner_id != user.id) or (
-            proj.owner_id is None and user.username not in ("dev", "swami", "admin")
-        ):
+        if proj.owner_id is None or proj.owner_id != user.id:
             return err("Only the project owner may modify scheduling or subscription allowance", "FORBIDDEN", 403)
-    elif user.username not in ("dev", "swami", "admin"):
+    else:
         return err("Only the owner may modify scheduling or subscription allowance", "FORBIDDEN", 403)
     return None
 

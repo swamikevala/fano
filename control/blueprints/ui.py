@@ -30,19 +30,17 @@ bp = Blueprint("ui", __name__, url_prefix="")
 def _resolve_active_project(store):
     project_id = request.args.get("project_id")
     project = None
-    owner_id = g.user.id if hasattr(g, "user") and g.user else None
+    user = getattr(g, "user", None)
+    owner_id = user.id if user else None
+    is_admin_owner = bool(user and user.username in ("dev", "swami"))
     if project_id:
         project = run_async(store.get_project(project_id))
-        if project and project.owner_id is not None and owner_id and project.owner_id != owner_id:
+        if project and project.owner_id is not None and owner_id and project.owner_id != owner_id and not is_admin_owner:
             project = None
     if not project:
-        if owner_id:
-            projects = run_async(store.list_projects(status=ProjectStatus.ACTIVE, owner_id=owner_id))
-            if projects:
-                return projects[0]
         projects = [
             p for p in run_async(store.list_projects(status=ProjectStatus.ACTIVE))
-            if p.owner_id is None or (owner_id and p.owner_id == owner_id)
+            if p.owner_id is None or (owner_id and p.owner_id == owner_id) or is_admin_owner
         ]
         if projects:
             project = projects[0]
@@ -50,10 +48,12 @@ def _resolve_active_project(store):
 
 
 def _is_owner(project) -> bool:
-    if project is None or project.owner_id is None:
-        return True
     user = getattr(g, "user", None)
-    return bool(user and (user.id == project.owner_id or user.username in ("dev", "swami")))
+    if user and user.username in ("dev", "swami"):
+        return True
+    if project is None or project.owner_id is None:
+        return False
+    return bool(user and user.id == project.owner_id)
 
 
 def _split_companion_and_proof(content: str) -> tuple[str, str]:

@@ -193,7 +193,7 @@ async def bootstrap_project(
         )
         await store.create_user(owner)
 
-    proj = _project_from_dict(proj_raw, owner_id=owner.id)
+    proj = _project_from_dict(proj_raw, owner_id=None)
     existing_proj = await store.get_project(proj.id)
     if existing_proj is None:
         await store.create_project(proj)
