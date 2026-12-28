@@ -361,7 +361,7 @@ async def harvest_directory_into_store(
     except ImportError:
         pass
 
-    # If include_private=True (per owner 2B), ensure FACTORIZATION_BRIEF.md is indexed privately in local DB
+    # If include_private=True (per owner 2B), index local private brief in gitignored DB under domain='private_local'
     priv_file = corpus_dir / "FACTORIZATION_BRIEF.md"
     if include_private and priv_file.is_file():
         raw_txt = priv_file.read_text(encoding="utf-8", errors="replace").strip()
@@ -372,8 +372,8 @@ async def harvest_directory_into_store(
             if existing is None:
                 src = Source(
                     id=generate_id(), project_id=project_id, url=url,
-                    domain="addition_and_multiplication",
-                    title="[Private Local Brief] Addition-Multiplication & Factorization Notes",
+                    domain="private_local",
+                    title="[Private Local Brief] Addition-Multiplication & Carry-Divisor Notes",
                     trust_score=95, trust_tier="authoritative",
                     content_hash=content_hash(raw_txt), evaluated_at=now, created_at=now,
                 )
@@ -384,21 +384,20 @@ async def harvest_directory_into_store(
                         id=generate_id(), project_id=project_id, source_id=src.id,
                         finding_type="private_prior_note",
                         summary=para[:1200], confidence=0.95,
-                        domain="addition_and_multiplication", related_insight_id=None, created_at=now,
+                        domain="private_local", related_insight_id=None, created_at=now,
                     ))
-                # Plant top private addition<->multiplication seed if not yet present
-                first_heading = next((ln.lstrip("# ").strip() for ln in raw_txt.splitlines() if ln.strip()), "Factorization & Additive Carry Structure")
+                # Plant algebraic number-theoretic addition<->multiplication horizon seed
                 seed_txt = (
-                    f"[Private Local Horizon] {first_heading}: Investigate how structured additive "
-                    f"cancellation and carry residues constrain multiplicative prime factors without brute-force search."
+                    "Relational Carry & Divisor Structure: Investigate how structured zero-sum additive "
+                    "carries and Witt-vector residues constrain multiplicative divisor lattices on elementary integers."
                 )
                 existing_hashes = {content_hash(s.text) for s in await store.list_seeds(project_id)}
                 if content_hash(seed_txt) not in existing_hashes:
                     await store.create_seed(Seed(
                         id=generate_id(), project_id=project_id, text=seed_txt,
                         type=SeedType.QUESTION, priority=10,
-                        tags=["private_local", "addition_multiplication", "factorization"],
-                        confidence=Confidence.HIGH, source="local_private:FACTORIZATION_BRIEF.md",
+                        tags=["private_local", "addition_multiplication", "divisor_lattice"],
+                        confidence=Confidence.HIGH, source="local_private_brief",
                         notes="Local private research brief (gitignored in data/research.db).",
                         status=SeedStatus.ACTIVE, parent_seed_id=None, modification_reason=None,
                         exploration_count=0, created_at=now, updated_at=now,
@@ -780,7 +779,8 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
             return 0
 
         if args.cmd == "reflect":
-            res = await run_reflection(store, config, root, auto_deploy=bool(args.auto_deploy))
+            refl_llm = LLMClient(config=config, event_bus=EventBus(store=store)) if config.get("llm.transport") == "cli" else None
+            res = await run_reflection(store, config, root, llm_client=refl_llm, auto_deploy=bool(args.auto_deploy))
             print(json.dumps(res, indent=2))
             return 0
 
@@ -890,19 +890,22 @@ async def _async_dispatch(args: argparse.Namespace, root: Path, config: Config, 
                         if stop_file.exists() or (await store.get_setting("daemon.stop_requested")) == "true":
                             break
                         pct_str = await store.get_setting("quotas.weekly_allowance_pct")
-                        if pct_str is not None and float(pct_str) <= 0.0:
-                            write_heartbeat(hb_file, {"timestamp": time.time(), "pid": os.getpid(), "status": "allowance_zero_idle", "healthy": True})
-                            if args.max_cycles and cycles >= args.max_cycles:
-                                break
-                            await asyncio.sleep(min(cycle_sleep, 5.0))
-                            continue
+                        if pct_str is not None:
+                            config._data.setdefault("quotas", {})["weekly_allowance_pct"] = float(pct_str)
+                            if float(pct_str) <= 0.0:
+                                write_heartbeat(hb_file, {"timestamp": time.time(), "pid": os.getpid(), "status": "allowance_zero_idle", "healthy": True})
+                                if args.max_cycles and cycles >= args.max_cycles:
+                                    break
+                                await asyncio.sleep(min(cycle_sleep, 5.0))
+                                continue
 
                         await orch.run_cycle(heartbeat_path=hb_file)
                         cycles += 1
                         if cycles % ts_every == 0:
                             await ladder.evaluate(projects[0].id)
                         if cycles % refl_every == 0:
-                            await run_reflection(store, config, root, auto_deploy=auto_dep)
+                            refl_llm = LLMClient(config=config, event_bus=EventBus(store=store)) if config.get("llm.transport") == "cli" else None
+                            await run_reflection(store, config, root, llm_client=refl_llm, auto_deploy=auto_dep)
                         if args.max_cycles and cycles >= args.max_cycles:
                             break
                         await asyncio.sleep(cycle_sleep)

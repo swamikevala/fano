@@ -14,7 +14,7 @@ goal: >
 
   Test whether this relational foundation illuminates the deep relationship
   between addition and multiplication (zero-sum triadic carries, prime
-  multiplicity preservation, semiprime invariants, and balanced Gaussian /
+  multiplicity preservation, multiplicative divisor-lattice invariants, and balanced Gaussian /
   Dirichlet zeta fluctuations toward the Riemann Hypothesis) simply,
   inevitably, and transparently.
 
@@ -82,7 +82,7 @@ research_domains:
     extraction_patterns:
       - "\\b(?:theorem|lemma|proposition|corollary)\\s+\\d"
   - name: "addition_and_multiplication"
-    keywords: ["zero-sum triad", "Witt carry", "Fermat quotient", "discriminant", "ABC conjecture", "semiprime factorization", "quadratic reciprocity"]
+    keywords: ["zero-sum triad", "Witt carry", "Fermat quotient", "discriminant", "ABC conjecture", "multiplicative divisor structure", "quadratic reciprocity"]
     source_types: ["academic_paper", "arxiv", "prior_corpus"]
   - name: "riemann_and_spectral_balance"
     keywords: ["Gaussian integers", "Dirichlet series", "Riemann zeta", "E8 theta series", "balance parity", "Maass forms"]

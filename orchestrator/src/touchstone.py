@@ -3,7 +3,7 @@
 Evaluates periodic, non-blocking horizon progress so Fano knows whether its relational /
 structured-zero foundations are moving toward deep mainstream mathematical landmarks
 (connecting addition and multiplication, balanced Dirichlet/Riemann fluctuations, and
-semiprime structure) without prematurely penalizing young exploratory ideas.
+elementary multiplicative divisor structure) without prematurely penalizing young exploratory ideas.
 """
 
 from __future__ import annotations
@@ -123,8 +123,8 @@ def verify_balanced_gaussian_representation_counts(max_m: int = 8) -> tuple[bool
     return True, f"Verified Jacobi/Gaussian additive-to-multiplicative identity r_2(m) = 4 sum chi_4(d) for m=1..{min(max_m, 6)}."
 
 
-# Held-out semiprimes (N = p * q) for honest look-elsewhere addition<->multiplication factor-signal evaluation
-CLEAN_SEMIPRIMES: tuple[tuple[int, int, int], ...] = (
+# Held-out elementary composite integers (m = p * q < 10^5) for look-elsewhere addition<->multiplication invariant checks
+COMPOSITE_DIVISOR_BENCHMARKS: tuple[tuple[int, int, int], ...] = (
     (10403, 101, 103),
     (17399, 127, 137),
     (25777, 149, 173),
@@ -134,15 +134,15 @@ CLEAN_SEMIPRIMES: tuple[tuple[int, int, int], ...] = (
 )
 
 
-def evaluate_semiprime_probe(
+def evaluate_composite_divisor_probe(
     predictor: Callable[[int], int] | None = None,
     *,
     expressions_tried: int = 1,
 ) -> tuple[int, int, float, bool]:
-    """Evaluate a candidate non-trivial factor/gcd probe against held-out semiprimes with look-elsewhere bits."""
-    total = len(CLEAN_SEMIPRIMES)
+    """Evaluate a candidate additive-to-multiplicative divisor invariant against held-out small composites."""
+    total = len(COMPOSITE_DIVISOR_BENCHMARKS)
     hits = 0
-    for n, p, q in CLEAN_SEMIPRIMES:
+    for n, p, q in COMPOSITE_DIVISOR_BENCHMARKS:
         assert p * q == n
         if predictor is not None:
             cand = int(predictor(n))
@@ -151,7 +151,7 @@ def evaluate_semiprime_probe(
                 hits += 1
     if hits == 0:
         return 0, total, 0.0, False
-    # Random residue hit probability <= 2 / min(p, q) <= 2 / 101 per independent semiprime
+    # Random residue hit probability <= 2 / min(p, q) <= 2 / 101 per independent small integer
     null_prob = (2.0 / 101.0) ** hits
     bits = numerical_surprise_bits(null_prob, max(1, expressions_tried))
     return hits, total, bits, passes_surprise_gate(bits, threshold=10.0)
@@ -167,7 +167,7 @@ class TouchstoneLadder:
         self,
         project_id: str,
         *,
-        semiprime_predictor: Callable[[int], int] | None = None,
+        divisor_predictor: Callable[[int], int] | None = None,
         expressions_tried: int = 1,
     ) -> TouchstoneReport:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -187,9 +187,9 @@ class TouchstoneLadder:
             highlights=[msg_1a, msg_1b, msg_1c],
         )
 
-        # Rung 2: Held-out structural invariants & semiprime surprise gate + KnowledgeGraph compression
-        hits, total_sp, sp_bits, sp_passed = evaluate_semiprime_probe(
-            semiprime_predictor, expressions_tried=expressions_tried,
+        # Rung 2: Held-out structural invariants & divisor-lattice surprise gate + KnowledgeGraph compression
+        hits, total_sp, sp_bits, sp_passed = evaluate_composite_divisor_probe(
+            divisor_predictor, expressions_tried=expressions_tried,
         )
         attested = await self._store.list_insights(project_id, status=InsightStatus.ATTESTED)
         incorp = await self._store.list_insights(project_id, status=InsightStatus.INCORPORATED)
@@ -198,17 +198,17 @@ class TouchstoneLadder:
             ins for ins in verified_insights
             if any(
                 kw in (ins.text.lower() + " " + " ".join(ins.tags).lower())
-                for kw in ("carry", "prime", "triad", "gaussian", "addition", "multiplication", "factor", "fano")
+                for kw in ("carry", "prime", "triad", "gaussian", "addition", "multiplication", "divisor", "fano")
             )
         ]
         r2_checks = int(sp_passed) + int(len(add_mult_insights) >= 1)
         r2_highlights = [
             f"Verified addition/multiplication/Fano insights in store: {len(add_mult_insights)}",
-            f"Held-out semiprime factor-signal hits: {hits}/{total_sp} ({sp_bits:.1f} surprise bits; >=10.0 gate={'PASS' if sp_passed else 'PENDING'})",
+            f"Held-out composite divisor-invariant hits: {hits}/{total_sp} ({sp_bits:.1f} surprise bits; >=10.0 gate={'PASS' if sp_passed else 'PENDING'})",
         ]
         r2 = RungReport(
             rung=2,
-            name="Medium-Term Addition<->Multiplication Invariants & Held-Out Semiprime Gate",
+            name="Medium-Term Addition<->Multiplication Invariants & Held-Out Divisor Gate",
             passed_checks=r2_checks,
             total_checks=2,
             score=round(min(1.0, 0.35 * min(len(add_mult_insights), 2) + (0.5 if sp_passed else 0.0)), 4),
@@ -219,7 +219,7 @@ class TouchstoneLadder:
         # Rung 3: Long-horizon alignment (Riemann balanced fluctuations, cross-domain bridges, compressive theorems)
         bridges_cnt = 0
         compressive_nodes = 0
-        riemann_or_factor_nodes = 0
+        riemann_or_divisor_nodes = 0
         if isinstance(self._store, StateStore):
             kg = KnowledgeGraph(self._store)
             await kg.ensure_schema()
@@ -229,13 +229,13 @@ class TouchstoneLadder:
                     rep = kg.compute_fruitfulness(project_id, n.id)
                     if rep.compression > 0.0:
                         compressive_nodes += 1
-                if any(k in (n.title.lower() + " " + (n.domain or "").lower()) for k in ("riemann", "zeta", "factor", "dirichlet", "e8")):
-                    riemann_or_factor_nodes += 1
+                if any(k in (n.title.lower() + " " + (n.domain or "").lower()) for k in ("riemann", "zeta", "divisor", "dirichlet", "e8", "gaussian")):
+                    riemann_or_divisor_nodes += 1
 
-        r3_passed = int(bridges_cnt >= 1) + int(compressive_nodes >= 1) + int(riemann_or_factor_nodes >= 1)
+        r3_passed = int(bridges_cnt >= 1) + int(compressive_nodes >= 1) + int(riemann_or_divisor_nodes >= 1)
         r3 = RungReport(
             rung=3,
-            name="Long-Horizon Landmarks (Riemann Balanced Fluctuations & Factorization Horizon)",
+            name="Long-Horizon Landmarks (Riemann Balanced Fluctuations & Multiplicative Horizon)",
             passed_checks=r3_passed,
             total_checks=3,
             score=round(r3_passed / 3.0, 4),
@@ -243,7 +243,7 @@ class TouchstoneLadder:
             highlights=[
                 f"Cross-domain contemplative<->math graph bridges: {bridges_cnt}",
                 f"Verified compressive definitions/theorems: {compressive_nodes}",
-                f"Active Riemann/Dirichlet/Factorization horizon nodes: {riemann_or_factor_nodes}",
+                f"Active Riemann/Dirichlet/Multiplicative horizon nodes: {riemann_or_divisor_nodes}",
             ],
         )
 

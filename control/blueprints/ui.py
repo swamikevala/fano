@@ -69,10 +69,10 @@ def sankalpa() -> str:
     silence_days = int(config.get("quotas.silence_days", 8))
     stop_req = (run_async(store.get_setting("daemon.stop_requested")) == "true")
 
-    prior_theorems = sum(1 for f in findings if f.finding_type == "established_theorem")
+    prior_theorems = sum(1 for f in findings if f.finding_type in ("established_theorem", "theorem"))
     prior_obstructions = sum(1 for f in findings if f.finding_type == "obstruction")
     resonance_cards = sum(1 for f in findings if f.finding_type == "resonance_card")
-    private_notes = sum(1 for f in findings if f.finding_type == "private_prior_note")
+    private_notes = sum(1 for f in findings if f.finding_type in ("private_prior_note", "addition_multiplication"))
 
     return render_template(
         "sankalpa.html",
