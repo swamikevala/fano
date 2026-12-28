@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ source.title or source.url }} — Source Document Reader</title>
+  {% include "_mathjax_head.html" %}
+  <style>
+    :root { --bg: #0f1219; --card: #171c26; --border: #283142; --text: #e8ecf4; --muted: #9aa5b8; --gold: #e4b860; --teal: #56c7b9; --blue: #58a6ff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; max-width: 100vw; overflow-x: hidden; font-family: Georgia, "Iowan Old Style", serif; background: var(--bg); color: var(--text); line-height: 1.7; }
+    nav.topnav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 14px 28px; background: #121620; border-bottom: 1px solid var(--border); font-family: system-ui, sans-serif; }
+    nav.topnav .brand { font-weight: 700; color: var(--gold); text-decoration: none; }
+    nav.topnav .links a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 0.93rem; }
+    nav.topnav .links a:hover { color: var(--gold); }
+    main { max-width: 1040px; margin: 28px auto; padding: 0 24px 70px; overflow-wrap: anywhere; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px 28px; margin-bottom: 20px; min-width: 0; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-family: system-ui, sans-serif; background: #232c3d; color: var(--teal); margin-right: 8px; }
+    .ext-btn { display: inline-block; padding: 8px 15px; border-radius: 6px; background: var(--gold); color: #12151c; font-weight: 700; font-family: system-ui, sans-serif; text-decoration: none; font-size: 0.9rem; }
+    .chunk-box { background: #11151e; border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin-bottom: 14px; }
+    .chunk-loc { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.8rem; color: var(--gold); margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/wiki">FANO v3 · Source Document Reader</a>
+    <div class="links">
+      <a href="/sankalpa">Sankalpa &amp; Seeds</a>
+      <a href="/morning">Morning Edition</a>
+      <a href="/wiki">Living Wiki</a>
+      <a href="/map">Living Map</a>
+      <a href="/steer">Steer</a>
+      <a href="/dashboard">Dashboard</a>
+      <a href="/docs">Guide &amp; Docs</a>
+    </div>
+  </nav>
+  <main>
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+        <div>
+          <span class="pill">Domain: {{ source.domain or 'general' }}</span>
+          <span class="pill">Trust Score: {{ source.trust_score }}/100 ({{ source.trust_tier or 'unscored' }})</span>
+        </div>
+        {% if is_external %}
+        <a class="ext-btn" href="{{ source.url }}" target="_blank" rel="noopener">↗ Open Original Web / PDF Source</a>
+        {% endif %}
+      </div>
+      <h1 style="margin:14px 0 8px 0; font-size:1.65rem;">{{ (source.title or source.url) | math_inline }}</h1>
+      <div style="font-family:ui-monospace,monospace; font-size:0.84rem; color:var(--muted); word-break:break-all;">
+        URI: {{ source.url }}
+      </div>
+    </div>
+
+    {% if findings %}
+    <div class="card">
+      <h2 style="margin-top:0;">Extracted Findings &amp; Passages ({{ findings | length }})</h2>
+      {% for f in findings %}
+      <div class="chunk-box" id="finding-{{ loop.index0 }}">
+        <div class="chunk-loc">Type: {{ f.finding_type or 'passage' }} · Confidence: {{ '%.2f' | format(f.confidence) }}</div>
+        <div>{{ f.summary | math_md }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if chunks %}
+    <div class="card">
+      <h2 style="margin-top:0;">Downloaded Source Chunks ({{ chunks | length }} FTS5-indexed segments)</h2>
+      {% for ch in chunks %}
+      <div class="chunk-box" id="chunk-{{ ch.chunk_index }}">
+        <div class="chunk-loc">#chunk-{{ ch.chunk_index }} · Locator: {{ ch.locator }} · SHA-256: {{ ch.sha256[:12] }}</div>
+        <div>{{ ch.text | math_md }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if local_file_excerpt %}
+    <div class="card">
+      <h2 style="margin-top:0;">Local Corpus Document Excerpt</h2>
+      <div>{{ local_file_excerpt | math_md }}</div>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>

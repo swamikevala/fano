@@ -51,6 +51,8 @@ def list_sources():
 
 @bp.route("/request", methods=["POST"])
 def research_request():
+    import os
+    from flask import current_app
     body = request.get_json(silent=True) or {}
     project_id = body.get("project_id")
     query = body.get("query")
@@ -66,7 +68,20 @@ def research_request():
         "domain": body.get("domain"),
     })
 
-    return ok({"requested": True, "query": query}, status=201)
+    foraged = None
+    if os.environ.get("FANO_OFFLINE_TEST") != "1" and not current_app.config.get("TESTING"):
+        try:
+            from researcher.src.forager import WebResearchForager
+            store = get_store()
+            proj = run_async(store.get_project(project_id))
+            if proj is not None:
+                foraged = run_async(WebResearchForager(store, get_config()).run_autopilot_step(
+                    proj, explicit_query=str(query), explicit_domain=body.get("domain"), max_results=2,
+                ))
+        except Exception:
+            foraged = None
+
+    return ok({"requested": True, "query": query, "foraged": foraged}, status=201)
 
 
 @bp.route("/graph", methods=["GET"])

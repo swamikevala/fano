@@ -110,7 +110,7 @@ class Planner:
                     priority=PRIORITY_ANNOTATION,
                 ))
 
-        # 2. Attested insights not yet incorporated
+        # 2. Attested insights (and optionally consensus-accepted INTERESTING syntheses) not yet incorporated
         attested = await self._store.list_insights(
             project_id, status=InsightStatus.ATTESTED,
         )
@@ -121,6 +121,16 @@ class Planner:
                 type="insight", entity_id=ins.id,
                 priority=PRIORITY_INSIGHT,
             ))
+        if self._config.get("documenter.incorporate_consensus_interesting", False) is True:
+            interesting = await self._store.list_insights(
+                project_id, status=InsightStatus.INTERESTING,
+            )
+            for ins in interesting:
+                if ins.incorporated_at is None and ins.incorporated_in_section is None:
+                    items.append(WorkItem(
+                        type="insight", entity_id=ins.id,
+                        priority=PRIORITY_INSIGHT - 5,
+                    ))
 
         # 3. Sections needing review
         sections = await self._store.list_sections(project_id)

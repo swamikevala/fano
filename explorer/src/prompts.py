@@ -71,7 +71,9 @@ def build_extraction_prompt(
         f"PROJECT GOAL: {project.goal}\n\n"
         f"CONVERSATION:\n{_format_exchanges(exchanges)}\n\n"
         "Format each insight as:\n"
-        "INSIGHT N: <concise, self-contained claim>\n"
+        "INSIGHT N: <concise, self-contained formal mathematical claim with LaTeX>\n"
+        "LAYMAN: <1-2 plain-English sentences giving the everyday intuitive picture without dense jargon>\n"
+        "SIGNIFICANCE: <1 sentence explaining why this matters for our overarching research goal>\n"
         "CONFIDENCE: high|medium|low\n"
         "TAGS: tag1, tag2, ..."
     )

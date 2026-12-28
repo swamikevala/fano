@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Blueprint, g, render_template, request
 
 from control.async_utils import run_async
+from control.wiki import build_wiki_catalog, extract_insight_layers
 from orchestrator.src.touchstone import TouchstoneLadder
 from shared.graph import HARD_EDGE_KINDS, KnowledgeGraph
 from shared.models import (
@@ -172,6 +173,65 @@ def morning() -> str:
         instructive_failure=instructive_failure,
         touchstone=touchstone,
         latest_reflection=latest_reflection,
+    )
+
+
+@bp.route("/wiki")
+@bp.route("/wiki/<slug>")
+def wiki_view(slug: str | None = None) -> str:
+    """Hybrid Living Research Wiki + Cross-Referenced Reading Spine."""
+    store = get_store()
+    project = _resolve_active_project(store)
+    if not project:
+        return render_template("wiki.html", project=None, catalog={"spine": [], "hubs": [], "resonances": [], "theorems": [], "obstructions": [], "insights": []}, current=None)
+    catalog = run_async(build_wiki_catalog(store, project.id))
+    articles = catalog["articles"]
+    current = None
+    if slug:
+        current = articles.get(slug) or articles.get(catalog["title_to_slug"].get(slug.lower(), ""))
+    if current is None:
+        if catalog["spine"]:
+            current = catalog["spine"][0]
+        elif catalog["hubs"]:
+            current = catalog["hubs"][0]
+        elif articles:
+            current = next(iter(articles.values()))
+    return render_template("wiki.html", project=project, catalog=catalog, current=current)
+
+
+@bp.route("/source/<source_id>")
+def source_reader(source_id: str):
+    """In-App Source Document Reader for downloaded external sources & harvested corpus passages."""
+    from urllib.parse import unquote, urlparse
+    store = get_store()
+    project = _resolve_active_project(store)
+    source = run_async(store.get_source(source_id))
+    if source is None or (project and source.project_id != project.id):
+        return ("Source not found", 404)
+    if source.domain == "private_local" and not _is_owner(project):
+        return ("Forbidden", 403)
+
+    all_findings = run_async(store.list_findings(source.project_id))
+    src_findings = [f for f in all_findings if f.source_id == source.id]
+    chunks = run_async(store.list_source_chunks(source.project_id, source_id=source.id)) if hasattr(store, "list_source_chunks") else []
+    is_external = source.url.startswith(("http://", "https://"))
+
+    local_excerpt = ""
+    if source.url.startswith("file://") and not chunks:
+        parsed = urlparse(source.url.split("!/")[0])
+        fpath = Path(unquote(parsed.path))
+        if fpath.is_file() and fpath.suffix.lower() in (".md", ".tex", ".txt") and fpath.resolve().is_relative_to(Path("/home/swami/balanced-cube")):
+            if "factorization_brief" not in fpath.name.lower() or _is_owner(project):
+                local_excerpt = fpath.read_text(encoding="utf-8", errors="replace")[:12000]
+
+    return render_template(
+        "source_detail.html",
+        project=project,
+        source=source,
+        findings=src_findings,
+        chunks=chunks,
+        is_external=is_external,
+        local_file_excerpt=local_excerpt,
     )
 
 

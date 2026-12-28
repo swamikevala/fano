@@ -29,6 +29,7 @@
     <div class="links">
       <a href="/sankalpa">Sankalpa &amp; Seeds</a>
       <a class="active" href="/morning">Morning Edition</a>
+      <a href="/wiki">Living Wiki</a>
       <a href="/map">Living Map</a>
       <a href="/steer">Steer</a>
       <a href="/document">Full Document</a>
@@ -84,12 +85,27 @@
     {% if emerging_insights %}
     <h2>Live Emerging Insights ({{ insight_count }} extracted)</h2>
     {% for ins in emerging_insights %}
+    {% set rec = ins.review_record or {} %}
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <span class="badge">{{ ins.status.value | upper }}</span>
         <span style="color:var(--muted); font-family:system-ui,sans-serif; font-size:0.84rem;">Confidence: {{ ins.confidence.value }}{% if ins.tags %} · {{ ins.tags | join(', ') }}{% endif %}</span>
       </div>
+      {% if rec.get('layman_summary') %}
+      <div style="background:rgba(228,184,96,0.09); border-left:3px solid var(--gold); padding:12px 16px; border-radius:6px; margin-bottom:12px;">
+        <div style="font-family:system-ui,sans-serif; font-size:0.78rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--gold); font-weight:700; margin-bottom:4px;">In Plain Words</div>
+        <div>{{ rec.get('layman_summary') | math_md }}</div>
+        {% if rec.get('significance') %}
+        <div style="margin-top:8px; font-size:0.93rem; color:var(--muted);"><strong>Why it matters:</strong> {{ rec.get('significance') | math_inline }}</div>
+        {% endif %}
+      </div>
+      <details class="proof-room" style="margin-top:8px;">
+        <summary>▸ Formal Mathematical Statement</summary>
+        <div style="margin-top:10px;">{{ ins.text | math_md }}</div>
+      </details>
+      {% else %}
       {{ ins.text | math_md }}
+      {% endif %}
     </div>
     {% endfor %}
     {% endif %}

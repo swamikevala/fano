@@ -292,6 +292,14 @@ class Orchestrator:
                         break
                     await module._process_work_item(item)
                     processed += 1
+                # Autopilot curiosity foraging: proactively download external math/Shaivism/Carnatic/Sanskrit sources!
+                if project is not None and os.environ.get("FANO_OFFLINE_TEST") != "1":
+                    try:
+                        from researcher.src.forager import WebResearchForager
+                        forager = WebResearchForager(self._store, self._config, getattr(module, "_llm", None))
+                        actions["autopilot_forage"] = await forager.run_autopilot_step(project, max_results=2)
+                    except Exception as exc:
+                        log.warning("orchestrator.autopilot_forage.error", error=str(exc))
                 actions["researcher_processed"] = processed
             elif name == "documenter" and project is not None and hasattr(module, "_planner"):
                 items = await module._planner.plan_cycle(project.id)

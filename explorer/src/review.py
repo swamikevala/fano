@@ -186,7 +186,13 @@ class ReviewPanel:
             elif current_digest != assessed_digest:
                 verification = None
 
+            prior_meta = {}
+            if isinstance(current.review_record, dict):
+                for k in ("layman_summary", "significance", "refined_from"):
+                    if current.review_record.get(k):
+                        prior_meta[k] = current.review_record[k]
             review_record: dict = {
+                **prior_meta,
                 **assessment,
                 "assessment": assessment,
             }

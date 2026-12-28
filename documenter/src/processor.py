@@ -165,12 +165,15 @@ class Processor:
 
     async def _eligible_snapshot(self, insight: Insight, project: Project) -> Insight | None:
         current = await self._store.get_insight(insight.id)
+        allow_interesting = (self._config.get("documenter.incorporate_consensus_interesting", False) is True)
+        allowed_statuses = (InsightStatus.ATTESTED, InsightStatus.INTERESTING) if allow_interesting else (InsightStatus.ATTESTED,)
         if (current is None or current.project_id != project.id
-                or current.status != InsightStatus.ATTESTED
+                or current.status not in allowed_statuses
                 or current.incorporated_at is not None
                 or current.incorporated_in_section is not None
-                or current != insight
-                or not self._planner.passes_attestation_gate(current)):
+                or current != insight):
+            return None
+        if current.status == InsightStatus.ATTESTED and not self._planner.passes_attestation_gate(current):
             return None
         return current
 

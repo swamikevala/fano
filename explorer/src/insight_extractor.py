@@ -26,7 +26,12 @@ from explorer.src.prompts import build_extraction_prompt
 log = get_logger("explorer", "insight_extractor")
 
 _INSIGHT_PATTERN = re.compile(
-    r"INSIGHT\s+\d+\s*:\s*(.+?)(?:\nCONFIDENCE:\s*(high|medium|low))?(?:\nTAGS:\s*(.+?))?(?=\nINSIGHT\s+\d+\s*:|\Z)",
+    r"INSIGHT\s+\d+\s*:\s*(.+?)"
+    r"(?:\nLAYMAN:\s*(.+?))?"
+    r"(?:\nSIGNIFICANCE:\s*(.+?))?"
+    r"(?:\nCONFIDENCE:\s*(high|medium|low))?"
+    r"(?:\nTAGS:\s*(.+?))?"
+    r"(?=\nINSIGHT\s+\d+\s*:|\Z)",
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -69,7 +74,7 @@ class InsightExtractor:
         results: list[Insight] = []
         now = datetime.now(timezone.utc)
 
-        for text, confidence, tags in raw_insights:
+        for text, confidence, tags, meta in raw_insights:
             text = text.strip()
             if not text:
                 continue
@@ -91,7 +96,7 @@ class InsightExtractor:
                 evaluation_scores={},
                 dispute_count=0,
                 transient_failure_count=0,
-                review_record=None,
+                review_record=meta if meta else None,
                 blessed_at=None,
                 incorporated_at=None,
                 incorporated_in_section=None,
@@ -109,22 +114,29 @@ class InsightExtractor:
 
         return results
 
-    def _parse_insights(self, text: str) -> list[tuple[str, Confidence, list[str]]]:
-        """Parse structured INSIGHT N: format."""
+    def _parse_insights(self, text: str) -> list[tuple[str, Confidence, list[str], dict[str, str] | None]]:
+        """Parse structured INSIGHT N: format (with optional LAYMAN and SIGNIFICANCE layers)."""
         results = []
         for match in _INSIGHT_PATTERN.finditer(text):
             insight_text = match.group(1).strip()
-            conf_str = (match.group(2) or "low").strip().lower()
-            tags_str = (match.group(3) or "").strip()
+            layman = (match.group(2) or "").strip()
+            significance = (match.group(3) or "").strip()
+            conf_str = (match.group(4) or "low").strip().lower()
+            tags_str = (match.group(5) or "").strip()
             confidence = _CONFIDENCE_MAP.get(conf_str, Confidence.LOW)
             tags = [t.strip() for t in tags_str.split(",") if t.strip()]
-            results.append((insight_text, confidence, tags))
+            meta: dict[str, str] = {}
+            if layman:
+                meta["layman_summary"] = layman
+            if significance:
+                meta["significance"] = significance
+            results.append((insight_text, confidence, tags, meta or None))
         return results
 
-    def _fallback_parse(self, text: str) -> list[tuple[str, Confidence, list[str]]]:
+    def _fallback_parse(self, text: str) -> list[tuple[str, Confidence, list[str], dict[str, str] | None]]:
         """Fallback: split on double-newline, each block is low-confidence."""
         blocks = text.strip().split("\n\n")
-        return [(b.strip(), Confidence.LOW, []) for b in blocks if b.strip()]
+        return [(b.strip(), Confidence.LOW, [], None) for b in blocks if b.strip()]
 
     async def _is_duplicate(self, text: str, project_id: str, thread_id: str) -> bool:
         """Check if insight text is a duplicate by content hash."""

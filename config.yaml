@@ -109,6 +109,7 @@ explorer:
 documenter:
   document_dir: "data/document"
   blind_reader_enabled: true
+  incorporate_consensus_interesting: true
   work_allocation:
     new_material_percent: 70
     review_existing_percent: 30

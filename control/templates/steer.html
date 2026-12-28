@@ -27,6 +27,7 @@
     <div class="links">
       <a href="/sankalpa">Sankalpa &amp; Seeds</a>
       <a href="/morning">Morning Edition</a>
+      <a href="/wiki">Living Wiki</a>
       <a href="/map">Living Map</a>
       <a class="active" href="/steer">Steer</a>
       <a href="/document">Full Document</a>
@@ -54,9 +55,24 @@
 
     <h2>Recent Insights Under Evaluation</h2>
     {% for ins in insights %}
+    {% set rec = ins.review_record or {} %}
     <div class="card">
       <div style="margin-bottom:6px;"><strong>[{{ ins.status.value | upper }}]</strong></div>
+      {% if rec.get('layman_summary') %}
+      <div style="background:rgba(228,184,96,0.09); border-left:3px solid var(--gold); padding:10px 14px; border-radius:6px; margin-bottom:10px;">
+        <div style="font-family:system-ui,sans-serif; font-size:0.76rem; text-transform:uppercase; color:var(--gold); font-weight:700;">In Plain Words</div>
+        <div>{{ rec.get('layman_summary') | math_md }}</div>
+        {% if rec.get('significance') %}
+        <div style="margin-top:6px; font-size:0.9rem; color:var(--muted);"><strong>Why it matters:</strong> {{ rec.get('significance') | math_inline }}</div>
+        {% endif %}
+      </div>
+      <details style="margin-bottom:8px;">
+        <summary style="cursor:pointer; font-family:system-ui,sans-serif; font-size:0.88rem; color:var(--teal);">▸ Technical Mathematical Statement</summary>
+        <div style="margin-top:8px;">{{ ins.text | math_md }}</div>
+      </details>
+      {% else %}
       {{ ins.text | math_md }}
+      {% endif %}
       <div style="margin-top:10px;">
         <button class="deepen" onclick="commentInsight('{{ ins.id }}', 'endorse')">Endorse &amp; Deepen</button>
         <button class="mis" onclick="commentInsight('{{ ins.id }}', 'reconsider')">Reconsider</button>

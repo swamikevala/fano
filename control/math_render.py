@@ -27,6 +27,21 @@ _MATH_PATTERNS = re.compile(
 )
 
 _UNSAFE_HTML_RE = re.compile(r"<\s*/?\s*(?:script|iframe|object|embed)\b[^>]*>", re.IGNORECASE)
+_WIKI_LINK_RE = re.compile(r"\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]")
+
+
+def _slugify_wiki_target(target: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", target.strip().lower()).strip("-")
+    return s[:72] or "entry"
+
+
+def _expand_wiki_links(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        target = m.group(1).strip()
+        label = (m.group(2) or target).strip()
+        href = f"/wiki/{html.escape(target if target.startswith(('ch-', 'hub-', 'thm-', 'obs-', 'res-', 'ins-')) else _slugify_wiki_target(target))}"
+        return f'<a class="wiki-xref" href="{href}">{html.escape(label)}</a>'
+    return _WIKI_LINK_RE.sub(_repl, text)
 
 
 def math_truncate(text: str | None, limit: int = 220) -> str:
@@ -103,6 +118,7 @@ def render_math_markdown(text: str | None) -> Markup:
         )
 
     protected, tokens = _protect_code_and_math(raw)
+    protected = _expand_wiki_links(protected)
     rendered = markdown.markdown(
         protected,
         extensions=["tables", "fenced_code", "sane_lists"],
@@ -118,6 +134,7 @@ def render_math_inline(text: str | None) -> Markup:
     raw = _UNSAFE_HTML_RE.sub("", str(text)).strip()
     protected, tokens = _protect_code_and_math(raw)
     escaped = html.escape(protected, quote=False)
+    escaped = _expand_wiki_links(escaped)
     escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", escaped)
     restored = _restore_tokens(escaped, tokens)

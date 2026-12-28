@@ -95,6 +95,7 @@ def test_five_screens_render_with_visible_docs_link_and_graph_apis(ui_env) -> No
     for route, marker in (
         ("/sankalpa", "Set the Sankalpa"),
         ("/morning", "Show me why (Proof Room"),
+        ("/wiki", "Living Research Wiki"),
         ("/map", "The Living KnowledgeGraph"),
         ("/steer", "You Misunderstood Me"),
         ("/docs", "Getting Started Guide"),
